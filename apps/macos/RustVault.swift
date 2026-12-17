@@ -49,10 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.setValue(false, forKey: "drawsBackground")
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1320, height: 840),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Rust Vault"
-        window.titlebarAppearsTransparent = true
+        // A normal title bar: the page starts below it, so the window buttons never cover the app's top bar.
         window.minSize = NSSize(width: 720, height: 480)
         window.contentView = webView
         window.delegate = self

@@ -1711,6 +1711,11 @@ globalThis.tailwind.config = {
    default) and accent-color is ignored. Give every checkbox in the app the accent instead. */
 .rv-classic input[type=checkbox],#rv-app input[type=checkbox]{color:var(--rv-accent);--tw-ring-color:var(--rv-accent);border-color:var(--rv-faint);border-radius:3px}
 .rv-classic input[type=checkbox]:checked,#rv-app input[type=checkbox]:checked{border-color:transparent}
+/* Graph in a narrow pane: the inspector docks along the bottom so it never covers the stats panel. */
+#graph-view{container-type:inline-size;container-name:rvgraph}
+@container rvgraph (max-width: 620px){
+  #graph-inspector{top:auto;bottom:64px;left:16px;right:16px;width:auto;max-height:45%;overflow-y:auto}
+}
 .cm-rv .cm-rv-done{color:var(--rv-faint);text-decoration:line-through}
 .cm-rv .cm-rv-hr{display:inline-block;width:100%;height:1px;background:var(--rv-line);vertical-align:middle}
 .cm-rv .cm-rv-fm{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85em;color:var(--rv-muted)}

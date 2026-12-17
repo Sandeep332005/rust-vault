@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="112" alt="Rust Vault logo: a faceted crimson hexagon around a cube">
+<img src="docs/banner.jpg" alt="Rust Vault: local-first knowledge base and spatial workspace">
 
 # Rust Vault
 
