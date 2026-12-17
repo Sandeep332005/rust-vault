@@ -3,6 +3,12 @@ name = "rust-vault"
 version = "0.1.0"
 edition = "2024"
 description = "Rust Vault: a local-first Markdown knowledge base"
+license = "MIT"
+repository = "https://github.com/Sandeep332005/rust-vault"
+homepage = "https://github.com/Sandeep332005/rust-vault/discussions"
+readme = "README.md"
+keywords = ["markdown", "notes", "knowledge-base", "local-first", "zettelkasten"]
+categories = ["command-line-utilities", "text-editors"]
 
 [dependencies]
 # Filesystem

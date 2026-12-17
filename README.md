@@ -12,9 +12,19 @@ Rust Vault gives that folder a fast, beautiful workspace: links, graph, bases, c
 [![single binary](https://img.shields.io/badge/one_binary-13_MB-7B0015?style=flat-square&logo=files&logoColor=white)](#install-in-a-minute)
 [![no account](https://img.shields.io/badge/account-not_needed-2F6B3B?style=flat-square&logo=shield&logoColor=white)](#why-rust-vault)
 [![checks](https://img.shields.io/badge/checks-45_Rust_%C2%B7_228_browser-555?style=flat-square&logo=checkmarx&logoColor=white)](tests/README.md)
+[![MIT license](https://img.shields.io/github/license/Sandeep332005/rust-vault?style=flat-square&color=7B0015)](LICENSE)
 [![stars](https://img.shields.io/github/stars/Sandeep332005/rust-vault?style=flat-square&logo=github&color=7B0015)](https://github.com/Sandeep332005/rust-vault/stargazers)
 
 [Install](#install-in-a-minute) · [Your first five minutes](#your-first-five-minutes) · [Features](#everything-in-the-box) · [CLI](#a-cli-for-your-notes) · [How it's built](#how-its-built)
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/workspace-dark.jpg">
+  <img src="docs/screenshots/workspace-light.jpg" alt="Rust Vault: a note with its properties, its links highlighted in the graph pane, and backlinks in the right sidebar" width="100%">
+</picture>
+
+<sub>A note, its neighbourhood in the graph, and everything that links to it: at a glance.</sub>
 
 </div>
 
@@ -53,18 +63,33 @@ Open **http://localhost:3000**. That's it.
 
 1. **Open the sandbox.** Click the vault name at the bottom of the left sidebar → **Rust Vault Sandbox**.
    You get a few starter notes; nothing touches your real files.
+
+   <img src="docs/screenshots/vault-menu.png" width="260" alt="The vault menu with your vault, the sandbox, Rename vault and Manage vaults">
+   <img src="docs/screenshots/sandbox.jpg" width="100%" alt="The sandbox vault: starter notes, a graph of them, and a banner saying changes will be lost">
 2. **Write.** Open *Start here*. Type `**bold**`, `- [ ] a task` or `> [!tip] Callout`: Live Preview
    formats it as you type and shows the Markdown only around your cursor.
+
+   <img src="docs/screenshots/live-preview.png" width="520" alt="Live Preview: a callout with bold, highlighted and linked text rendered in place, above a checklist">
 3. **Link.** Type `[[` and pick a note. Click a link to a note that doesn't exist yet and it's created.
    The right sidebar now shows that note's **backlinks**.
 4. **See the shape of your thinking.** Press <kbd>⌘G</kbd> for the **graph**: every note, every link.
    Click a node to inspect it, then **Open** to jump there.
+
+   <img src="docs/screenshots/graph.jpg" width="100%" alt="The graph view with vault stats, notes sized by length and a local graph in the side pane">
 5. **Turn notes into a database.** **New base** shows notes as a table, cards, list or map, filtered by
    their properties. Edit a cell and the note's front matter changes.
+
+   <img src="docs/screenshots/bases.jpg" width="100%" alt="A base showing every note as a table with tags and status columns">
 6. **Leave.** Exit the sandbox from the banner. It's deleted, and you're back in your own vault exactly
    where you left it.
 
-Press <kbd>⌘P</kbd> at any time for every command, or open `/help` for the built-in guide (works offline).
+Press <kbd>⌘P</kbd> at any time for every command, <kbd>⌘O</kbd> to jump to any note, tag or command,
+or open `/help` for the built-in guide (works offline).
+
+<p align="center">
+  <img src="docs/screenshots/go-to-file.jpg" width="49%" alt="Go to file: matching notes, tags and commands as you type">
+  <img src="docs/screenshots/help.png" width="30%" alt="The Help dialog with links to the repository, docs, community and the sandbox">
+</p>
 
 ## Everything in the box
 
@@ -125,8 +150,20 @@ tests/run.sh          # Rust + editor + browser suites
 
 Details in [tests/README.md](tests/README.md).
 
+## Design
+
+The interface was designed in [Stitch](https://stitch.withgoogle.com) first and then built by hand: the
+crimson palette, the Space Grotesk / Newsreader / Space Mono type and the hexagon-and-cube logo all
+come from that design. All fonts and icons are bundled, so the look doesn't depend on a font CDN.
+
+<img src="docs/design/stitch-full-workspace.png" width="100%" alt="The Stitch design of the Rust Vault workspace">
+
 ## Contributing
 
 Issues and pull requests are welcome. Run `tests/run.sh` before opening a PR; CI runs the same script.
+
+## License
+
+[MIT](LICENSE): use it, change it, ship it; keep the copyright notice.
 
 <div align="center"><sub>Built in Rust · your notes, your folder, your rules</sub></div>
