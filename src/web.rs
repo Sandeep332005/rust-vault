@@ -273,15 +273,6 @@ pub fn start_server(mut vault_root: PathBuf, port: u16) -> crate::error::Result<
                     json_response(404, "{\"error\":\"version not found\"}")
                 }
             }
-            ("GET", "/api/sync/status") => {
-                json_response(200, r#"{"enabled":true,"lastSync":"3 min ago","vaultSize":"2.4 MB","e2ee":true}"#)
-            }
-            ("GET", "/api/sync/members") => {
-                json_response(200, r#"[{"email":"kaelen@rustvault.dev","role":"owner"},{"email":"maren@example.com","role":"editor"},{"email":"devon@example.com","role":"editor"},{"email":"nadia@example.com","role":"viewer"}]"#)
-            }
-            ("GET", "/api/publish/status") => {
-                json_response(200, r#"{"domain":"docs.rustvault.dev","live":true,"notes":10,"visibility":"public"}"#)
-            }
             ("GET", "/api/tags") => {
                 let v = vault.lock().unwrap();
                 let mut tags: Vec<(String, u32)> = v.metadata.get_all_tags().into_iter().collect();
@@ -614,6 +605,65 @@ pub fn start_server(mut vault_root: PathBuf, port: u16) -> crate::error::Result<
                 }
             }
             ("GET", "/api/bases") => json_response(200, &serde_json::to_string(&list_files_with_ext(&vault_root, "base")).unwrap()),
+            ("GET", "/api/sketches") => json_response(200, &serde_json::to_string(&list_files_with_ext(&vault_root, "sketch")).unwrap()),
+            ("GET", "/api/sketch") | ("PUT", "/api/sketch") | ("POST", "/api/sketch") => {
+                // A sketch is a JSON file of shapes. POST creates (never overwrites: "Name 1.sketch"),
+                // PUT saves, and POST with export=svg writes the drawing as "<name>.svg" beside it.
+                let rel = query.get("path").cloned().unwrap_or_default();
+                match safe_rel(&rel) {
+                    Some(r) if r.extension().and_then(|e| e.to_str()) == Some("sketch") => {
+                        let full = vault_root.join(&r);
+                        if method == "GET" {
+                            match std::fs::read_to_string(&full) {
+                                Ok(text) => {
+                                    let data = serde_json::from_str::<serde_json::Value>(&text).ok().filter(|j| j.is_object());
+                                    json_response(200, &serde_json::json!({ "path": rel, "data": data, "raw": if data_is_none(&text) { text.clone() } else { String::new() } }).to_string())
+                                }
+                                Err(_) => json_response(404, "{\"error\":\"Sketch not found\"}"),
+                            }
+                        } else if method == "POST" && query.get("export").map(|e| e == "svg").unwrap_or(false) {
+                            let svg = body.trim_start();
+                            if !svg.starts_with("<svg") || body.len() > 20_000_000 {
+                                json_response(400, "{\"error\":\"Not an SVG drawing\"}")
+                            } else if !full.exists() {
+                                json_response(404, "{\"error\":\"Sketch not found\"}")
+                            } else {
+                                let out = r.with_extension("svg");
+                                match std::fs::write(vault_root.join(&out), svg) {
+                                    Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": out.to_string_lossy().replace('\\', "/") }).to_string()),
+                                    Err(e) => json_response(500, &serde_json::json!({ "error": e.to_string() }).to_string()),
+                                }
+                            }
+                        } else {
+                            let json: Result<serde_json::Value, _> = if body.trim().is_empty() { Ok(serde_json::json!({ "type": "rust-vault-sketch", "version": 1, "elements": [] })) } else { serde_json::from_str(&body) };
+                            match json {
+                                Ok(j) if j.is_object() && j.get("elements").map(|e| e.is_array()).unwrap_or(false) => {
+                                    let text = serde_json::to_string_pretty(&j).unwrap_or_default();
+                                    let mut target = full.clone();
+                                    let mut rel_out = r.clone();
+                                    if method == "POST" {
+                                        let stem = r.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
+                                        let mut n = 1;
+                                        while target.exists() { rel_out = r.with_file_name(format!("{stem} {n}.sketch")); target = vault_root.join(&rel_out); n += 1; }
+                                    }
+                                    if method == "PUT" && !target.exists() {
+                                        json_response(404, "{\"error\":\"Sketch not found\"}")
+                                    } else {
+                                        if let Some(parent) = target.parent() { let _ = std::fs::create_dir_all(parent); }
+                                        let tmp = target.with_extension("sketch.tmp");
+                                        match std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &target)) {
+                                            Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": rel_out.to_string_lossy().replace('\\', "/") }).to_string()),
+                                            Err(e) => json_response(500, &serde_json::json!({ "error": e.to_string() }).to_string()),
+                                        }
+                                    }
+                                }
+                                _ => json_response(400, "{\"error\":\"A sketch is a JSON object with an elements list\"}"),
+                            }
+                        }
+                    }
+                    _ => json_response(400, "{\"error\":\"Not a .sketch path\"}"),
+                }
+            }
             ("GET", "/api/base") | ("PUT", "/api/base") | ("POST", "/api/base") => {
                 let rel = query.get("path").cloned().unwrap_or_default();
                 match safe_rel(&rel) {
@@ -790,6 +840,44 @@ pub fn start_server(mut vault_root: PathBuf, port: u16) -> crate::error::Result<
                         Ok(()) => json_response(200, &serde_json::json!({"ok": true, "name": vault_display_name(&vault_root)}).to_string()),
                         Err(e) => json_response(500, &serde_json::json!({"error": e.to_string()}).to_string()),
                     }
+                }
+            }
+            // ---- Guided git / GitHub sync (Settings → Sync) ----
+            ("GET", "/api/git/state") => {
+                let mut st = crate::sync::VaultSync::new(vault_root.clone()).state_json();
+                let conf: serde_json::Value = std::fs::read_to_string(vault_root.join(crate::config::CONFIG_DIR).join("sync.json")).ok()
+                    .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({}));
+                st["auto_minutes"] = conf.get("auto_minutes").cloned().unwrap_or(serde_json::json!(0));
+                st["sandbox"] = serde_json::json!(vault_root == sandbox_root);
+                json_response(200, &st.to_string())
+            }
+            ("POST", "/api/git/setup") | ("POST", "/api/git/remote") | ("POST", "/api/git/unlink") | ("POST", "/api/git/sync") | ("POST", "/api/git/settings") => {
+                let s = crate::sync::VaultSync::new(vault_root.clone());
+                let q = |k: &str| query.get(k).cloned().unwrap_or_default();
+                let result: Result<String, String> = if vault_root == sandbox_root {
+                    Err("The sandbox is a throwaway vault and can't be synced.".into())
+                } else {
+                    match clean_path {
+                        "/api/git/setup" => s.setup(&q("name"), &q("email")).map_err(|e| e.to_string()),
+                        "/api/git/remote" => s.set_remote(&q("url")).map_err(|e| e.to_string()),
+                        "/api/git/unlink" => s.remove_remote().map_err(|e| e.to_string()),
+                        "/api/git/sync" => s.sync_now().map_err(|e| e.to_string()),
+                        _ => {
+                            let mins: u64 = q("auto_minutes").parse().unwrap_or(0);
+                            if ![0, 5, 15, 30, 60].contains(&mins) { Err("Choose off, 5, 15, 30 or 60 minutes.".into()) } else {
+                                let dir = vault_root.join(crate::config::CONFIG_DIR);
+                                std::fs::create_dir_all(&dir)
+                                    .and_then(|_| std::fs::write(dir.join("sync.json"), serde_json::json!({ "auto_minutes": mins }).to_string()))
+                                    .map(|_| if mins == 0 { "Automatic sync is off.".to_string() } else { format!("Syncing every {mins} minutes while Rust Vault is open.") })
+                                    .map_err(|e| e.to_string())
+                            }
+                        }
+                    }
+                };
+                // Errors from git carry its own wording after ours; strip the crate's prefix.
+                match result {
+                    Ok(msg) => json_response(200, &serde_json::json!({ "ok": true, "message": msg }).to_string()),
+                    Err(e) => json_response(400, &serde_json::json!({ "error": e.trim_start_matches("Error: ").trim_start_matches("error: ") }).to_string()),
                 }
             }
             ("GET", "/api/sync-status") => {
@@ -1123,6 +1211,11 @@ fn set_yaml_property(yaml: &str, key: &str, value: Option<&serde_json::Value>) -
 }
 
 /// Vault-relative paths of all files with this extension; dot-folders (.rust-vault, .trash) are skipped.
+/// True when a sketch file is not a JSON object (shown raw so nothing is silently lost).
+fn data_is_none(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).ok().filter(|j| j.is_object()).is_none()
+}
+
 fn list_files_with_ext(root: &std::path::Path, ext: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let walker = walkdir::WalkDir::new(root).follow_links(false).into_iter()
@@ -1711,6 +1804,99 @@ globalThis.tailwind.config = {
    default) and accent-color is ignored. Give every checkbox in the app the accent instead. */
 .rv-classic input[type=checkbox],#rv-app input[type=checkbox]{color:var(--rv-accent);--tw-ring-color:var(--rv-accent);border-color:var(--rv-faint);border-radius:3px}
 .rv-classic input[type=checkbox]:checked,#rv-app input[type=checkbox]:checked{border-color:transparent}
+/* ---------- Sketchpad ---------- */
+.rvsk{background:var(--rv-bg1);color:var(--rv-text);user-select:none;-webkit-user-select:none}
+.rvsk-svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;
+  background-image:radial-gradient(circle,var(--rv-line) 1.1px,transparent 1.3px)}
+.rvsk-svg[data-tool=select]{cursor:default}.rvsk-svg[data-tool=hand],.rvsk-svg.panning{cursor:grab}.rvsk-svg.panning{cursor:grabbing}
+.rvsk-svg[data-tool=text]{cursor:text}.rvsk-svg[data-tool=eraser]{cursor:cell}
+.rvsk-selbox{fill:none;stroke:var(--rv-accent)}
+.rvsk-handle{fill:var(--rv-bg1);stroke:var(--rv-accent)}
+.rvsk-marquee{fill:color-mix(in srgb,var(--rv-accent) 8%,transparent);stroke:var(--rv-accent)}
+.rvsk-bar{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:2px;padding:4px;border-radius:10px;
+  background:var(--rv-bg2);border:1px solid var(--rv-line);box-shadow:0 6px 24px rgba(0,0,0,.12);z-index:3;max-width:calc(100% - 24px);overflow-x:auto}
+.rvsk-tool{position:relative;width:34px;height:34px;flex:none;border-radius:7px;display:grid;place-items:center;color:var(--rv-muted)}
+.rvsk-tool:hover{background:var(--rv-hover);color:var(--rv-text)}
+.rvsk-tool.on{background:color-mix(in srgb,var(--rv-accent) 16%,transparent);color:var(--rv-accent)}
+.rvsk-tool .material-symbols-outlined{font-size:19px}
+.rvsk-tool kbd{position:absolute;right:3px;bottom:1px;font:9px var(--rv-f-mono,ui-monospace);color:var(--rv-faint)}
+.rvsk-lock{margin-right:4px;border-right:1px solid var(--rv-line);border-radius:7px 0 0 7px}
+.rvsk-props{position:absolute;top:64px;left:12px;width:208px;max-height:calc(100% - 128px);overflow-y:auto;padding:12px;border-radius:10px;
+  background:var(--rv-bg2);border:1px solid var(--rv-line);box-shadow:0 6px 24px rgba(0,0,0,.12);z-index:3;display:flex;flex-direction:column;gap:10px}
+.rvsk-props[hidden]{display:none}
+.rvsk-plabel{font-size:11px;letter-spacing:.04em;color:var(--rv-muted);margin-bottom:5px;display:flex;justify-content:space-between}
+.rvsk-pbtns{display:flex;flex-wrap:wrap;gap:4px}
+.rvsk-pbtns button{min-width:28px;height:28px;padding:0 6px;border-radius:6px;border:1px solid var(--rv-line);background:var(--rv-bg1);color:var(--rv-text);font-size:12px;display:grid;place-items:center}
+.rvsk-pbtns button:hover{border-color:var(--rv-faint)}
+.rvsk-pbtns button.on{border-color:var(--rv-accent);box-shadow:0 0 0 1px var(--rv-accent) inset;color:var(--rv-accent)}
+.rvsk-pbtns button .material-symbols-outlined{font-size:16px}
+.rvsk-pbtns i{display:block;width:16px;height:16px;border-radius:4px;border:1px solid rgba(0,0,0,.15)}
+.rvsk-pbtns i.none{background:repeating-linear-gradient(135deg,transparent 0 4px,var(--rv-faint) 4px 5px)!important}
+.rvsk-pbtns b{display:block;width:16px;background:currentColor;border-radius:2px}
+.rvsk-pbtns b.ln{height:2px}.rvsk-pbtns b.dashed{background:repeating-linear-gradient(90deg,currentColor 0 4px,transparent 4px 7px)}
+.rvsk-pbtns b.dotted{background:repeating-linear-gradient(90deg,currentColor 0 2px,transparent 2px 5px)}
+.rvsk-props input[type=range]{width:100%;accent-color:var(--rv-accent)}
+.rvsk-foot{position:absolute;left:12px;bottom:12px;display:flex;gap:8px;z-index:3}
+.rvsk-group{display:flex;border-radius:8px;background:var(--rv-bg2);border:1px solid var(--rv-line);overflow:hidden}
+.rvsk-group button{height:32px;min-width:32px;padding:0 8px;display:grid;place-items:center;color:var(--rv-muted);font:12px var(--rv-f-mono,ui-monospace)}
+.rvsk-group button:hover{background:var(--rv-hover);color:var(--rv-text)}
+.rvsk-group .material-symbols-outlined{font-size:18px}
+.rvsk-acts{position:absolute;bottom:12px;right:12px;z-index:3}
+.rvsk-acts button{height:34px;padding:0 12px;border-radius:8px;display:flex;align-items:center;gap:6px;font-size:13px;background:var(--rv-bg2);border:1px solid var(--rv-line);color:var(--rv-text)}
+.rvsk-acts button:hover{border-color:var(--rv-faint)}.rvsk-acts .material-symbols-outlined{font-size:17px}
+.rvsk-empty{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:var(--rv-faint);font-size:14px;pointer-events:none;text-align:center;max-width:320px}
+.rvsk-empty[hidden]{display:none}
+.rvsk-text{user-select:text;-webkit-user-select:text;position:absolute;z-index:4;margin:0;padding:0;border:0;outline:1px dashed var(--rv-accent);background:transparent;resize:none;overflow:hidden;white-space:pre;min-width:40px}
+@media (max-width:700px){.rvsk-props{top:auto;bottom:56px;left:8px;right:8px;width:auto;max-height:40%}.rvsk-tool kbd{display:none}}
+/* ---------- GitHub sync ---------- */
+.rvg{flex:1;overflow-y:auto;padding:28px 32px 48px;background:var(--rv-bg1);color:var(--rv-text)}
+.rvg-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;max-width:1080px;margin:0 auto 22px}
+.rvg-title{display:flex;gap:14px;align-items:center}
+.rvg-logo{width:40px;height:40px;flex:none}.rvg-logo svg{width:100%;height:100%}
+.rvg-crumb{font-size:18px;color:var(--rv-muted)}.rvg-crumb span{margin:0 4px;color:var(--rv-faint)}.rvg-crumb b{color:var(--rv-text)}
+.rvg-sub{font-size:13px;color:var(--rv-muted);margin-top:2px}
+.rvg-head-r{display:flex;align-items:center;gap:10px;flex:none}
+.rvg-pill{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 12px;border-radius:99px;font-size:12.5px;border:1px solid var(--rv-line);background:var(--rv-bg2)}
+.rvg-pill i{width:7px;height:7px;border-radius:50%;background:var(--rv-faint)}
+.rvg-pill.ok i{background:#2E9D5B}.rvg-pill.warn i{background:#D9822B}.rvg-pill.off i{background:var(--rv-accent)}
+.rvg-steps{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;max-width:1080px;margin:0 auto 18px}
+.rvg-step{display:flex;gap:10px;align-items:center;text-align:left;padding:12px;border-radius:10px;border:1px solid var(--rv-line);background:var(--rv-bg2);color:var(--rv-muted)}
+.rvg-step b{display:block;font-size:13px;color:var(--rv-text);font-weight:600}.rvg-step small{font-size:11.5px}
+.rvg-step:hover{border-color:var(--rv-faint)}
+.rvg-step.on{border-color:var(--rv-accent);background:color-mix(in srgb,var(--rv-accent) 10%,var(--rv-bg2))}
+.rvg-num{width:26px;height:26px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:600;background:var(--rv-bg1);border:1px solid var(--rv-line);color:var(--rv-text)}
+.rvg-step.on .rvg-num{background:var(--rv-accent);border-color:transparent;color:#fff}
+.rvg-step.done .rvg-num{color:#2E9D5B}.rvg-num .material-symbols-outlined{font-size:16px}
+.rvg-body{display:grid;grid-template-columns:1.6fr 1fr;gap:16px;max-width:1080px;margin:0 auto}
+.rvg-card{border:1px solid var(--rv-line);border-radius:12px;background:var(--rv-bg2);padding:22px}
+.rvg-kicker{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--rv-accent);margin-bottom:6px}
+.rvg-card h3{margin:0 0 6px;font-size:18px}.rvg-desc{margin:0 0 14px;color:var(--rv-muted);font-size:13.5px;line-height:1.55}
+.rvg-card code{font:12px var(--rv-f-mono,ui-monospace);background:var(--rv-bg1);border:1px solid var(--rv-line);border-radius:4px;padding:1px 5px}
+.rvg-field{display:block;margin:0 0 12px}.rvg-field span{display:block;font-size:12px;color:var(--rv-muted);margin-bottom:5px}
+.rvg-field input{width:100%;height:34px;padding:0 10px;border-radius:7px;border:1px solid var(--rv-line);background:var(--rv-bg1);color:var(--rv-text);font-size:13px}
+.rvg-field input:focus{outline:2px solid color-mix(in srgb,var(--rv-accent) 35%,transparent);border-color:var(--rv-accent)}
+.rvg-hint{font-size:12px;color:var(--rv-faint);margin:-4px 0 12px}
+.rvg-actions{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}
+.rvg-btn{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:8px;font-size:13px;border:1px solid var(--rv-line);background:var(--rv-bg1);color:var(--rv-text);text-decoration:none;cursor:pointer}
+.rvg-btn:hover{border-color:var(--rv-faint)}.rvg-btn[disabled]{opacity:.6;cursor:default}
+.rvg-btn.primary{background:var(--rv-accent);border-color:transparent;color:#fff}.rvg-btn.primary:hover{filter:brightness(1.1)}
+.rvg-btn.danger{color:#D0453F}.rvg-btn .material-symbols-outlined{font-size:17px}
+.rvg-choices{display:grid;gap:6px;margin-bottom:14px}
+.rvg-choice{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;border:1px solid var(--rv-line);background:var(--rv-bg1);font-size:13.5px;cursor:pointer}
+.rvg-choice.on{border-color:var(--rv-accent)}.rvg-choice input{accent-color:var(--rv-accent)}
+.rvg-log{white-space:pre-wrap;font:12px/1.5 var(--rv-f-mono,ui-monospace);background:var(--rv-bg1);border:1px solid var(--rv-line);border-left:3px solid #2E9D5B;border-radius:6px;padding:10px 12px;margin:4px 0 12px}
+.rvg-log.err{border-left-color:#D0453F}
+.rvg-help{font-size:13px;line-height:1.55;padding:12px 14px;border-radius:8px;background:color-mix(in srgb,#D9822B 12%,var(--rv-bg1));border:1px solid color-mix(in srgb,#D9822B 40%,transparent)}
+.rvg-facts{display:grid;grid-template-columns:max-content 1fr;gap:8px 18px;margin:0 0 18px;font-size:13.5px}
+.rvg-facts dt{color:var(--rv-muted)}.rvg-facts dd{margin:0}.rvg-facts a{color:var(--rv-link)}
+.rvg-commits{list-style:none;padding:0;margin:0 0 14px;border:1px solid var(--rv-line);border-radius:8px;overflow:hidden}
+.rvg-commits li{display:flex;gap:10px;align-items:baseline;padding:8px 12px;border-top:1px solid var(--rv-line);font-size:13px}
+.rvg-commits li:first-child{border-top:0}.rvg-commits li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rvg-commits small{color:var(--rv-faint);flex:none}
+.rvg-why h4{margin:0 0 8px;font-size:14px}.rvg-why h4+ul,.rvg-why h4+p{margin-bottom:18px}
+.rvg-why ul{margin:0;padding-left:18px;display:grid;gap:6px;font-size:13px;color:var(--rv-muted)}
+.rvg-why p{font-size:13px;color:var(--rv-muted);line-height:1.55;margin:0}
+@media (max-width:900px){.rvg-steps{grid-template-columns:1fr 1fr}.rvg-body{grid-template-columns:1fr}.rvg{padding:18px}}
 /* Graph in a narrow pane: the inspector docks along the bottom so it never covers the stats panel. */
 #graph-view{container-type:inline-size;container-name:rvgraph}
 @container rvgraph (max-width: 620px){
@@ -2281,6 +2467,7 @@ html.rv-st .rv-spines{top:68px}
         <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant">grid_view</span>
         <span class="text-body-md text-light-on-surface dark:text-dark-on-surface">New base</span>
       </button>
+      <button type="button" data-newtab-action="sketch" hidden></button>
       <button type="button" data-newtab-action="canvas" class="flex items-center gap-gutter-md w-56 px-gutter-lg py-gutter-sm rounded-lg bg-light-surface-container dark:bg-dark-surface-container hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high transition-colors">
         <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant">dashboard</span>
         <span class="text-body-md text-light-on-surface dark:text-dark-on-surface">New canvas</span>
@@ -2436,6 +2623,8 @@ html.rv-st .rv-spines{top:68px}
   </div>
 
   <!-- CANVAS VIEW (Excalidraw Sketchpad) -->
+  <!-- SKETCH VIEW -->
+  <div id="sketch-view" hidden class="rvsk flex-1 relative overflow-hidden min-h-0"></div>
   <div id="canvas-view" hidden class="flex-1 relative canvas-grid bg-light-surface-container-lowest dark:bg-dark-surface overflow-hidden flex items-center justify-center min-h-0">
     <!-- Enhanced Excalidraw Tool Palette -->
     <div class="absolute top-gutter-lg left-1/2 -translate-x-1/2 z-30 flex flex-col items-end gap-gutter-xs">
@@ -2815,156 +3004,7 @@ html.rv-st .rv-spines{top:68px}
   </div>
 
   <!-- SYNC & SHARED VAULTS VIEW -->
-  <div id="sync-view" hidden class="flex-1 flex min-h-0 overflow-hidden">
-    <!-- Left Sync Nav Sidebar -->
-    <aside class="w-72 border-r border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low flex flex-col shrink-0 overflow-y-auto">
-      <div class="p-gutter-lg flex flex-col gap-gutter-md">
-        <div class="flex items-center gap-gutter-sm pb-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant">
-          <span class="material-symbols-outlined text-[20px] text-light-primary-container dark:text-dark-primary">sync</span>
-          <span class="font-headline text-headline-sm font-bold">Sync</span>
-        </div>
-        <nav class="flex flex-col gap-gutter-2xs">
-          <button type="button" data-sync-tab="shared" class="sync-tab-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-md bg-light-surface-variant dark:bg-dark-surface-variant text-light-primary dark:text-dark-primary border border-light-primary dark:border-dark-primary text-left">
-            <span class="material-symbols-outlined text-[18px]">group</span>
-            <span class="font-headline text-body-md">Shared vaults</span>
-          </button>
-          <button type="button" data-sync-tab="history" class="sync-tab-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high text-left">
-            <span class="material-symbols-outlined text-[18px]">history</span>
-            <span class="font-headline text-body-md">Version history</span>
-          </button>
-          <button type="button" data-sync-tab="control" class="sync-tab-btn flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high text-left">
-            <span class="material-symbols-outlined text-[18px]">tune</span>
-            <span class="font-headline text-body-md">Fine-grained control</span>
-          </button>
-        </nav>
-      </div>
-      <!-- E2EE Status Card -->
-      <div class="mx-gutter-lg p-gutter-md rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-sm">
-        <div class="flex items-center gap-gutter-xs">
-          <span class="material-symbols-outlined text-[16px] text-success">verified_user</span>
-          <span class="font-headline text-label-md text-success font-bold">End-to-End Encrypted</span>
-        </div>
-        <p class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">Key fingerprint:<br>A4:7B:3E:9F:12:CC:D8:01:F5:6A</p>
-      </div>
-      <div class="mt-auto p-gutter-lg border-t border-light-outline-variant dark:border-dark-outline-variant flex flex-col gap-gutter-xs font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-        <span>Vault size: 2.4 MB</span>
-        <span>Last sync: 3 min ago</span>
-      </div>
-    </aside>
-    <!-- Sync Panels -->
-    <div class="flex-1 overflow-y-auto bg-light-surface-container-lowest dark:bg-dark-surface p-gutter-2xl">
-      <!-- Shared Vaults Panel -->
-      <div id="sync-panel-shared" class="max-w-3xl mx-auto flex flex-col gap-gutter-xl">
-        <div class="flex flex-col gap-gutter-sm">
-          <h2 class="font-headline text-headline-md">Shared Vaults</h2>
-          <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Invite collaborators and manage access to this vault. All traffic is E2E encrypted.</p>
-        </div>
-        <!-- Invite Form -->
-        <div id="sync-invite-form" class="flex items-center gap-gutter-sm">
-          <input id="sync-invite-email" type="email" placeholder="Email address..." class="flex-1 px-gutter-md py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-headline text-body-md placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-1 focus:ring-light-primary">
-          <select id="sync-invite-role" class="px-gutter-md py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-headline text-body-md">
-            <option value="editor">Editor</option>
-            <option value="viewer">Viewer</option>
-          </select>
-          <button id="btn-sync-invite" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-headline text-label-md whitespace-nowrap">
-            <span class="material-symbols-outlined text-[16px]">person_add</span> Invite
-          </button>
-        </div>
-        <!-- Member List -->
-        <div id="sync-member-list" class="flex flex-col gap-gutter-sm">
-          <div class="flex items-center justify-between p-gutter-md rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-            <div class="flex items-center gap-gutter-sm"><div class="w-9 h-9 rounded-full bg-light-primary-container text-light-on-primary flex items-center justify-center font-headline text-label-lg font-bold">KV</div><div class="flex flex-col"><span class="font-headline text-body-md">Kaelen Vance</span><span class="font-mono text-mono-sm text-light-on-surface-variant">kaelen@rustvault.dev</span></div></div>
-            <span class="px-gutter-sm py-gutter-2xs rounded-full bg-light-primary-container text-light-on-primary font-headline text-label-sm">Owner</span>
-          </div>
-          <div class="flex items-center justify-between p-gutter-md rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-            <div class="flex items-center gap-gutter-sm"><div class="w-9 h-9 rounded-full bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center font-headline text-label-lg font-bold">MS</div><div class="flex flex-col"><span class="font-headline text-body-md">Maren Solberg</span><span class="font-mono text-mono-sm text-light-on-surface-variant">maren@example.com</span></div></div>
-            <div class="flex items-center gap-gutter-sm"><select class="sync-member-role px-gutter-sm py-gutter-2xs rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant font-headline text-body-sm"><option value="editor" selected>Editor</option><option value="viewer">Viewer</option></select><button type="button" class="sync-remove-member w-8 h-8 rounded flex items-center justify-center text-light-error hover:bg-light-error-container"><span class="material-symbols-outlined text-[16px]">close</span></button></div>
-          </div>
-          <div class="flex items-center justify-between p-gutter-md rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-            <div class="flex items-center gap-gutter-sm"><div class="w-9 h-9 rounded-full bg-light-tertiary-container text-light-on-tertiary-container flex items-center justify-center font-headline text-label-lg font-bold">DT</div><div class="flex flex-col"><span class="font-headline text-body-md">Devon Takahashi</span><span class="font-mono text-mono-sm text-light-on-surface-variant">devon@example.com</span></div></div>
-            <div class="flex items-center gap-gutter-sm"><select class="sync-member-role px-gutter-sm py-gutter-2xs rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant font-headline text-body-sm"><option value="editor" selected>Editor</option><option value="viewer">Viewer</option></select><button type="button" class="sync-remove-member w-8 h-8 rounded flex items-center justify-center text-light-error hover:bg-light-error-container"><span class="material-symbols-outlined text-[16px]">close</span></button></div>
-          </div>
-          <div class="flex items-center justify-between p-gutter-md rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">
-            <div class="flex items-center gap-gutter-sm"><div class="w-9 h-9 rounded-full bg-light-surface-variant dark:bg-dark-surface-variant text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center justify-center font-headline text-label-lg font-bold">NK</div><div class="flex flex-col"><span class="font-headline text-body-md">Nadia Kowalski</span><span class="font-mono text-mono-sm text-light-on-surface-variant">nadia@example.com</span></div></div>
-            <div class="flex items-center gap-gutter-sm"><select class="sync-member-role px-gutter-sm py-gutter-2xs rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant font-headline text-body-sm"><option value="editor">Editor</option><option value="viewer" selected>Viewer</option></select><button type="button" class="sync-remove-member w-8 h-8 rounded flex items-center justify-center text-light-error hover:bg-light-error-container"><span class="material-symbols-outlined text-[16px]">close</span></button></div>
-          </div>
-        </div>
-        <div class="pt-gutter-md border-t border-light-outline-variant dark:border-dark-outline-variant">
-          <button id="btn-rotate-key" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-primary text-light-on-surface-variant dark:text-dark-on-surface-variant font-headline text-label-md">
-            <span class="material-symbols-outlined text-[16px]">vpn_key</span> Rotate encryption key
-          </button>
-        </div>
-      </div>
-      <!-- Version History Panel -->
-      <div id="sync-panel-history" hidden class="max-w-3xl mx-auto flex flex-col gap-gutter-xl">
-        <div class="flex flex-col gap-gutter-sm">
-          <h2 class="font-headline text-headline-md">Version History</h2>
-          <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Browse and restore previous versions of any file. Revisions are kept for 365 days.</p>
-        </div>
-        <div class="grid grid-cols-[280px_1fr] gap-gutter-lg min-h-[320px]">
-          <div id="revision-list" class="flex flex-col gap-gutter-xs overflow-y-auto border-r border-light-outline-variant dark:border-dark-outline-variant pr-gutter-md">
-            <button type="button" data-rev="r1" class="rev-item flex flex-col gap-gutter-2xs p-gutter-sm rounded-md bg-light-surface-variant dark:bg-dark-surface-variant border border-light-primary dark:border-dark-primary text-left">
-              <span class="font-headline text-body-sm text-light-primary dark:text-dark-primary font-bold">12 min ago</span>
-              <span class="font-mono text-mono-sm text-light-on-surface-variant">Ownership &amp; Lifetimes.md</span>
-              <span class="font-mono text-mono-sm text-light-on-surface-variant">+12 -3 lines</span>
-            </button>
-            <button type="button" data-rev="r2" class="rev-item flex flex-col gap-gutter-2xs p-gutter-sm rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high text-left">
-              <span class="font-headline text-body-sm">2 hours ago</span>
-              <span class="font-mono text-mono-sm text-light-on-surface-variant">Borrow Checker Rules.md</span>
-              <span class="font-mono text-mono-sm text-light-on-surface-variant">+5 -1 lines</span>
-            </button>
-            <button type="button" data-rev="r3" class="rev-item flex flex-col gap-gutter-2xs p-gutter-sm rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high text-left">
-              <span class="font-headline text-body-sm">Yesterday</span>
-              <span class="font-mono text-mono-sm text-light-on-surface-variant">WASM Plugin security.md</span>
-              <span class="font-mono text-mono-sm text-light-on-surface-variant">+28 -0 lines</span>
-            </button>
-          </div>
-          <div id="diff-preview" class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container p-gutter-lg font-mono text-mono-sm leading-relaxed overflow-auto">
-            <div class="text-success">+ ## Non-Lexical Lifetimes (NLL)</div>
-            <div class="text-success">+ A borrow's lifetime ends at its last use</div>
-            <div class="text-success">+ rather than the enclosing brace.</div>
-            <div class="text-light-on-surface-variant dark:text-dark-on-surface-variant">&nbsp;&nbsp;// Existing context line</div>
-            <div class="text-light-error dark:text-dark-error">- Old paragraph about lexical scoping</div>
-          </div>
-        </div>
-        <div class="flex items-center gap-gutter-sm">
-          <button id="btn-restore-rev" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-lg py-gutter-xs rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container font-headline text-label-md">
-            <span class="material-symbols-outlined text-[16px]">restore</span> Restore this version
-          </button>
-          <span id="restore-feedback" hidden class="font-headline text-label-md text-success">Restored successfully</span>
-        </div>
-      </div>
-      <!-- Fine-Grained Control Panel -->
-      <div id="sync-panel-control" hidden class="max-w-3xl mx-auto flex flex-col gap-gutter-xl">
-        <div class="flex flex-col gap-gutter-sm">
-          <h2 class="font-headline text-headline-md">Fine-Grained Control</h2>
-          <p class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Choose which folders to include in sync. Unchecked folders stay local only.</p>
-        </div>
-        <div class="flex flex-col gap-gutter-md">
-          <label class="flex items-center gap-gutter-sm p-gutter-md rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant cursor-pointer hover:border-light-primary transition-colors">
-            <input type="checkbox" checked class="rounded-sm border-light-outline text-light-primary-container focus:ring-light-primary">
-            <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant">folder</span>
-            <div class="flex flex-col flex-1"><span class="font-headline text-body-md">Core-Rust</span><span class="font-mono text-mono-sm text-light-on-surface-variant">3 notes &middot; 48 KB</span></div>
-          </label>
-          <label class="flex items-center gap-gutter-sm p-gutter-md rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant cursor-pointer hover:border-light-primary transition-colors">
-            <input type="checkbox" checked class="rounded-sm border-light-outline text-light-primary-container focus:ring-light-primary">
-            <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant">folder</span>
-            <div class="flex flex-col flex-1"><span class="font-headline text-body-md">Excalidraw</span><span class="font-mono text-mono-sm text-light-on-surface-variant">1 canvas &middot; 120 KB</span></div>
-          </label>
-          <label class="flex items-center gap-gutter-sm p-gutter-md rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant cursor-pointer hover:border-light-primary transition-colors">
-            <input type="checkbox" class="rounded-sm border-light-outline text-light-primary-container focus:ring-light-primary">
-            <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant">folder</span>
-            <div class="flex flex-col flex-1"><span class="font-headline text-body-md">WASM Plugins</span><span class="font-mono text-mono-sm text-light-on-surface-variant">4 files &middot; 2.1 MB</span></div>
-          </label>
-          <label class="flex items-center gap-gutter-sm p-gutter-md rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant cursor-pointer hover:border-light-primary transition-colors">
-            <input type="checkbox" class="rounded-sm border-light-outline text-light-primary-container focus:ring-light-primary">
-            <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant">folder</span>
-            <div class="flex flex-col flex-1"><span class="font-headline text-body-md">Large binary assets</span><span class="font-mono text-mono-sm text-light-on-surface-variant">12 files &middot; 85 MB</span></div>
-          </label>
-        </div>
-      </div>
-    </div>
-  </div>
+  <div id="sync-view" hidden class="flex-1 flex min-h-0 overflow-hidden"><div id="rv-git" class="rvg"></div></div>
 
   <!-- Status Bar -->
   <footer class="h-7 px-gutter-lg border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-between font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
@@ -3675,14 +3715,14 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
       $('status-view').textContent = 'Settings \xb7 UTF-8';
       $('status-file').textContent = 'Settings';
     } else if (view === 'canvas') {
-      $('status-view').textContent = 'Excalidraw \xb7 .excalidraw.md';
-      $('status-file').textContent = 'Sketchpad';
+      $('status-view').textContent = 'Canvas';
+      $('status-file').textContent = 'Canvas';
     } else if (view === 'publish') {
-      $('status-view').textContent = 'Publish \xb7 docs.rustvault.dev';
+      $('status-view').textContent = 'Publish';
       $('status-file').textContent = 'Publish Site';
     } else if (view === 'sync') {
-      $('status-view').textContent = 'Sync \xb7 E2EE';
-      $('status-file').textContent = 'Shared Vaults';
+      $('status-view').textContent = 'Sync \xb7 git';
+      $('status-file').textContent = 'GitHub sync';
     } else if (view === 'workspace') {
       $('status-file').textContent = currentFile || 'No file';
       $('status-view').textContent = 'Split View \xb7 UTF-8';
@@ -4292,69 +4332,6 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     switchDesktopView('sync');
   });
 
-  (function initSyncView() {
-    // Tab switching
-    document.querySelectorAll('.sync-tab-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const tab = btn.dataset.syncTab;
-        document.querySelectorAll('.sync-tab-btn').forEach(b => {
-          const isActive = b.dataset.syncTab === tab;
-          b.classList.toggle('bg-light-surface-variant', isActive); b.classList.toggle('dark:bg-dark-surface-variant', isActive);
-          b.classList.toggle('text-light-primary', isActive); b.classList.toggle('dark:text-dark-primary', isActive);
-          b.classList.toggle('border', isActive); b.classList.toggle('border-light-primary', isActive); b.classList.toggle('dark:border-dark-primary', isActive);
-          b.classList.toggle('text-light-on-surface-variant', !isActive); b.classList.toggle('dark:text-dark-on-surface-variant', !isActive);
-        });
-        $('sync-panel-shared').hidden = tab !== 'shared';
-        $('sync-panel-history').hidden = tab !== 'history';
-        $('sync-panel-control').hidden = tab !== 'control';
-      });
-    });
-    // Invite
-    const inviteBtn = $('btn-sync-invite');
-    if (inviteBtn) inviteBtn.addEventListener('click', () => {
-      const email = $('sync-invite-email').value.trim();
-      if (!email) return;
-      const role = $('sync-invite-role').value;
-      const initials = email.split('@')[0].split('.').map(w => w[0].toUpperCase()).join('').slice(0,2);
-      const colors = ['bg-light-primary-container text-light-on-primary','bg-light-secondary-container text-light-on-secondary-container','bg-light-tertiary-container text-light-on-tertiary-container','bg-light-surface-variant text-light-on-surface-variant'];
-      const memberList = $('sync-member-list');
-      const count = memberList.children.length;
-      const card = document.createElement('div');
-      card.className = 'flex items-center justify-between p-gutter-md rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant';
-      card.innerHTML = '<div class="flex items-center gap-gutter-sm"><div class="w-9 h-9 rounded-full '+colors[count%colors.length]+' flex items-center justify-center font-headline text-label-lg font-bold">'+initials+'</div><div class="flex flex-col"><span class="font-headline text-body-md">'+email.split('@')[0]+'</span><span class="font-mono text-mono-sm text-light-on-surface-variant">'+email+'</span></div></div><div class="flex items-center gap-gutter-sm"><select class="sync-member-role px-gutter-sm py-gutter-2xs rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant font-headline text-body-sm"><option value="editor"'+(role==='editor'?' selected':'')+'>Editor</option><option value="viewer"'+(role==='viewer'?' selected':'')+'>Viewer</option></select><button type="button" class="sync-remove-member w-8 h-8 rounded flex items-center justify-center text-light-error hover:bg-light-error-container"><span class="material-symbols-outlined text-[16px]">close</span></button></div>';
-      memberList.appendChild(card);
-      $('sync-invite-email').value = '';
-      inviteBtn.textContent = 'Invited!';
-      setTimeout(() => { inviteBtn.innerHTML = '<span class="material-symbols-outlined text-[16px]">person_add</span> Invite'; }, 2000);
-    });
-    // Rotate key feedback
-    const rotateBtn = $('btn-rotate-key');
-    if (rotateBtn) rotateBtn.addEventListener('click', () => {
-      const orig = rotateBtn.innerHTML;
-      rotateBtn.innerHTML = '<span class="material-symbols-outlined text-[16px] animate-spin">vpn_key</span> Rotating...';
-      setTimeout(() => { rotateBtn.innerHTML = '<span class="material-symbols-outlined text-[16px]">check</span> Key rotated!'; setTimeout(() => { rotateBtn.innerHTML = orig; }, 2000); }, 1200);
-    });
-    // Remove member
-    $('sync-member-list').addEventListener('click', e => {
-      const btn = e.target.closest('.sync-remove-member');
-      if (btn) btn.closest('.flex.items-center.justify-between').remove();
-    });
-    // Revision switching
-    document.querySelectorAll('.rev-item').forEach(btn => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('.rev-item').forEach(b => {
-          b.classList.remove('bg-light-surface-variant','dark:bg-dark-surface-variant','border','border-light-primary','dark:border-dark-primary');
-        });
-        btn.classList.add('bg-light-surface-variant','dark:bg-dark-surface-variant','border','border-light-primary','dark:border-dark-primary');
-      });
-    });
-    // Restore
-    const restoreBtn = $('btn-restore-rev');
-    if (restoreBtn) restoreBtn.addEventListener('click', () => {
-      $('restore-feedback').hidden = false;
-      setTimeout(() => { $('restore-feedback').hidden = true; }, 2500);
-    });
-  })();
 
   // ========== ENHANCED CANVAS JS ==========
   (function initEnhancedCanvas() {
@@ -6881,7 +6858,10 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
 
   function rvsRenderSync(content) {
     const card = h('div', 'rvs-card rvs-pad');
-    card.innerHTML = '<div class="rvs-name">Sync</div><p class="rvs-desc">A hosted end-to-end encrypted sync service is not part of this build. To sync a vault today, keep its folder in a synced directory (iCloud Drive, Syncthing, git).</p>';
+    card.innerHTML = '<div class="rvs-name">GitHub sync</div><p class="rvs-desc">Keep this vault in a GitHub repository with git: full history, and your notes on every computer. Set it up in a few steps.</p>';
+    const go = h('button', 'rvs-btn primary', 'Open GitHub sync'); go.type = 'button'; go.style.marginTop = '10px';
+    go.onclick = () => { rvsClose(); switchDesktopView('sync'); };
+    card.appendChild(go);
     content.appendChild(card);
   }
 
@@ -7317,7 +7297,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     app.append(left, center, right);
 
     // Centre column: tab bar, view header, then every view container.
-    ['tab-bar', 'rv-view-header', 'new-tab-page', 'base-view', 'workspace-view', 'graph-view', 'canvas-view', 'publish-view', 'sync-view']
+    ['tab-bar', 'rv-view-header', 'new-tab-page', 'base-view', 'workspace-view', 'graph-view', 'canvas-view', 'sketch-view', 'publish-view', 'sync-view']
       .forEach(id => { const el = $(id); if (el) center.appendChild(el); });
     // Graph highlight search lives inside the graph view now.
     const gsb = $('graph-search-box'); if (gsb && $('graph-view')) { gsb.classList.add('rv-graph-search'); $('graph-view').appendChild(gsb); }
@@ -7665,7 +7645,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
   var rvB = (() => { try { return JSON.parse(localStorage.getItem(RVB_KEY) || 'null'); } catch (_) { return null; } })()
     || { open: true, width: 50, active: 'b-graph', tabs: [{ id: 'b-graph', type: 'graph', back: [], fwd: [] }, { id: 'b-new', type: 'new', back: [], fwd: [] }] };
   var rvBSeq = Date.now();
-  var rvBSave = () => localStorage.setItem(RVB_KEY, JSON.stringify({ open: rvB.open, width: rvB.width, active: rvB.active,
+  var rvBSave = () => localStorage.setItem(RVB_KEY, JSON.stringify({ open: rvB.open, closedByUser: !!rvB.closedByUser, width: rvB.width, active: rvB.active,
     graphOpts: rvB.graphOpts,
     tabs: rvB.tabs.map(t => ({ id: t.id, type: t.type, path: t.path, mode: t.mode, back: t.back || [], fwd: t.fwd || [] })) }));
   var rvBTab = () => rvB.tabs.find(t => t.id === rvB.active);
@@ -7714,7 +7694,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     if (!t) { t = Object.assign({ id: 'b' + (rvBSeq++), mode: 'read', back: [], fwd: [] }, spec); rvB.tabs.push(t); }
     rvB.active = t.id; rvB.open = true; rvBSave(); rvBRender();
   }
-  function rvSplitClose() { rvB.open = false; rvB.tabs = []; rvB.active = null; rvBSave(); rvBRender(); }
+  function rvSplitClose() { rvB.open = false; rvB.closedByUser = true; rvB.tabs = []; rvB.active = null; rvBSave(); rvBRender(); }
   function rvBCloseTab(id) {
     const i = rvB.tabs.findIndex(t => t.id === id); if (i < 0) return;
     rvB.tabs.splice(i, 1);
@@ -8261,7 +8241,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     _rvTvHeader();
     const t = rvActiveTab(), title = $('rv-vh-title');
     if (!t || !title || currentView !== 'workspace') return;
-    const label = { new: 'New tab', base: t.title || 'Untitled', canvas: t.title || 'Untitled canvas' }[t.type];
+    const label = { new: 'New tab', base: t.title || 'Untitled', canvas: t.title || 'Untitled canvas', sketch: t.title || 'Untitled sketch' }[t.type];
     if (label) {
       title.textContent = label; title.dataset.crumb = '';
       $('rv-vh-mode').hidden = true;
@@ -8281,15 +8261,16 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     ['rv-left', 'rv-right'].forEach(id => { const el = $(id); if (el) el.hidden = false; });
     rvLeftShow('files'); rvRightActivate('backlinks');
     rvB.tabs = [{ id: 'b' + (rvBSeq++), type: 'graph', mode: 'read', back: [], fwd: [] }, { id: 'b' + (rvBSeq++), type: 'new', mode: 'read', back: [], fwd: [] }];
-    rvB.active = rvB.tabs[0].id; rvB.open = true; rvB.width = 50; rvBSave(); rvBRender();
+    rvB.active = rvB.tabs[0].id; rvB.open = true; rvB.closedByUser = false; rvB.width = 50; rvBSave(); rvBRender();
     rvToast('Workspace layout reset');
   }
   cmdCommands.push({ id: 'reset-layout', label: 'Reset workspace layout', icon: 'dashboard_customize', hotkey: '', action: rvResetLayout });
 
   // ================= TWO TABBED PANES, GRAPH ALWAYS ON THE RIGHT =================
-  // The right pane is part of the workspace: it reopens with a Graph view tab on every load,
-  // closing its last tab leaves a New tab (as in the left pane), and the graph follows vault changes.
+  // The right pane opens with a Graph view tab. Closing its last tab closes the split, and it
+  // stays closed across reloads until a split is opened again; the graph follows vault changes.
   function rvBEnsureGraph() {
+    if (rvB.closedByUser && !rvB.open) return;
     if (!rvB.tabs.some(t => t.type === 'graph')) rvB.tabs.unshift({ id: 'b' + (rvBSeq++), type: 'graph', mode: 'read', back: [], fwd: [] });
     if (!rvB.tabs.some(t => t.type === 'new')) rvB.tabs.push({ id: 'b' + (rvBSeq++), type: 'new', mode: 'read', back: [], fwd: [] });
     if (!rvB.open) rvB.active = rvB.tabs.find(t => t.type === 'graph').id;
@@ -8300,7 +8281,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
 
   rvBCloseTab = function (id) {
     const i = rvB.tabs.findIndex(t => t.id === id); if (i < 0) return;
-    if (rvB.tabs.length === 1) { Object.assign(rvB.tabs[0], { type: 'new', path: undefined, mode: 'read', back: [], fwd: [] }); rvBSave(); rvBRender(); return; }
+    if (rvB.tabs.length === 1) { rvSplitClose(); return; }
     rvB.tabs.splice(i, 1);
     if (rvB.active === id) rvB.active = (rvB.tabs[i] || rvB.tabs[i - 1]).id;
     rvBSave(); rvBRender();
@@ -8311,6 +8292,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     ['note', 'edit_square', 'New note', '⌘ N'],
     ['base', 'view_list', 'New base', ''],
     ['canvas', 'grid_view', 'New canvas', ''],
+    ['sketch', 'gesture', 'New sketch', ''],
     ['goto', 'search', 'Go to file', '⌘ O'],
   ];
   function rvNewTabButtons(box, run) {
@@ -10879,7 +10861,8 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
       { icon: s.git && !s.changes ? 'cloud_done' : 'cloud_off', label: rvSyncLabel(), run: noop },
       ...(s.git ? [{ icon: 'account_tree', label: (s.branch || 'no branch') + (s.remote ? ' · has a remote' : ' · no remote'), run: noop }] : []),
       '-',
-      { icon: 'sync', label: 'Open Sync', run: () => switchDesktopView('sync') },
+      ...(s.git && s.remote ? [{ icon: 'cloud_sync', label: 'Sync with GitHub now', run: () => rvGitSyncNow(false) }] : []),
+      { icon: 'sync', label: 'Open GitHub sync', run: () => switchDesktopView('sync') },
       { icon: 'settings', label: 'Settings', run: () => rvsOpen('sync') },
     ], 'rv-sync-menu');
     rvMenuPlace(anchor, true, false);
@@ -11150,6 +11133,801 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     if (sync) { sync.id = 'rv-vault-sync'; sync.onclick = () => { m.hidden = true; switchDesktopView('sync'); }; }
   })();
   rvJson('/api/vault-info').then(info => { rvStInfo = Object.assign({}, rvStInfo || {}, info); rvHelpLinkUpdaters.forEach(f => f()); }).catch(() => {});
+
+  // ================= SKETCHPAD (.sketch files) =================
+  // Hand-drawn diagrams: rectangles, diamonds, ellipses, arrows, lines, freehand pen and text.
+  // A sketch is JSON in the vault ({ type, version, elements }); "Export SVG" saves a picture
+  // beside it that notes can embed. The wobble comes from a per-shape seed, so it is stable.
+  var rvSketches = [];
+  async function rvLoadSketches() { try { rvSketches = await rvJson('/api/sketches'); } catch (_) { rvSketches = []; } }
+  var RVSK_STROKES = ['ink', '#9E1C28', '#2563A8', '#2E7D4F', '#C26A00', '#6A4BB5'];
+  var RVSK_FILLS = ['transparent', '#F6C9C7', '#C9DDF2', '#CDEBCF', '#F7E3A6', '#DED3F3'];
+  var RVSK_FONTS = { hand: "'Chalkboard SE','Comic Neue','Segoe Print','Bradley Hand',cursive", sans: "'Space Grotesk',system-ui,sans-serif", mono: "'Space Mono',ui-monospace,monospace" };
+  var RVSK_TOOLS = [
+    ['select', 'arrow_selector_tool', 'Select', 'V'], ['hand', 'pan_tool', 'Move the board', 'H'],
+    ['rect', 'crop_square', 'Rectangle', 'R'], ['diamond', 'diamond', 'Diamond', 'D'], ['ellipse', 'circle', 'Ellipse', 'O'],
+    ['arrow', 'arrow_right_alt', 'Arrow', 'A'], ['line', 'horizontal_rule', 'Line', 'L'], ['pen', 'draw', 'Pen', 'P'],
+    ['text', 'title', 'Text', 'T'], ['eraser', 'ink_eraser', 'Eraser', 'E'],
+  ];
+  var rvsk = {
+    path: null, els: [], sel: new Set(), tool: 'select', lock: false, view: { x: 0, y: 0, z: 1 },
+    undo: [], redo: [], saveT: null, drag: null, clip: null, editing: null, space: false, built: false, loadedFor: null,
+    style: { stroke: 'ink', fill: 'transparent', fs: 'hachure', sw: 2, ss: 'solid', r: 1, o: 100, font: 'hand', size: 20, sh: 'none', eh: 'arrow' },
+  };
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  function skIsDark() { return document.documentElement.classList.contains('dark'); }
+  function skInk(c, forExport) { return c === 'ink' ? (forExport || !skIsDark() ? '#1F1B1B' : '#E8E2E1') : c; }
+  function skRng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  function skId() { return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  var f1 = n => Math.round(n * 10) / 10;
+
+  // ---- geometry ----
+  function skIsBox(el) { return el.t === 'rect' || el.t === 'diamond' || el.t === 'ellipse' || el.t === 'text'; }
+  function skNorm(el) { if (el.w < 0) { el.x += el.w; el.w = -el.w; } if (el.h < 0) { el.y += el.h; el.h = -el.h; } }
+  function skBox(el) {
+    if (el.pts) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      el.pts.forEach(([x, y]) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    }
+    return { x: Math.min(el.x, el.x + el.w), y: Math.min(el.y, el.y + el.h), w: Math.abs(el.w), h: Math.abs(el.h) };
+  }
+  function skSegDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+  function skPoly(el) {
+    const b = skBox(el), { x, y, w, h } = b;
+    return el.t === 'diamond' ? [[x + w / 2, y], [x + w, y + h / 2], [x + w / 2, y + h], [x, y + h / 2]] : [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+  }
+  function skHit(el, p, tol) {
+    const b = skBox(el), pad = tol + (el.sw || 2);
+    if (p[0] < b.x - pad || p[0] > b.x + b.w + pad || p[1] < b.y - pad || p[1] > b.y + b.h + pad) return false;
+    if (el.t === 'text') return true;
+    if (el.pts) { for (let i = 1; i < el.pts.length; i++) if (skSegDist(p[0], p[1], ...el.pts[i - 1], ...el.pts[i]) <= pad) return true; return el.pts.length === 1; }
+    const filled = el.fill && el.fill !== 'transparent';
+    if (el.t === 'ellipse') {
+      const rx = b.w / 2 || 1, ry = b.h / 2 || 1, d = Math.hypot((p[0] - b.x - rx) / rx, (p[1] - b.y - ry) / ry);
+      return filled ? d <= 1 + pad / Math.min(rx, ry) : Math.abs(d - 1) * Math.min(rx, ry) <= pad;
+    }
+    const poly = skPoly(el);
+    let near = false; for (let i = 0; i < 4; i++) if (skSegDist(p[0], p[1], ...poly[i], ...poly[(i + 1) % 4]) <= pad) near = true;
+    if (near || !filled) return near;
+    if (el.t === 'rect') return true;
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2; return Math.abs(p[0] - cx) / (b.w / 2 || 1) + Math.abs(p[1] - cy) / (b.h / 2 || 1) <= 1;
+  }
+
+  // ---- hand-drawn paths ----
+  function skLine(x1, y1, x2, y2, rnd, r) {
+    if (!r) return 'M' + f1(x1) + ' ' + f1(y1) + 'L' + f1(x2) + ' ' + f1(y2);
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1, off = Math.min(r * (0.6 + len * 0.012), r * 3.5), j = () => (rnd() - 0.5) * 2 * off;
+    const nx = -(y2 - y1) / len, ny = (x2 - x1) / len, b1 = 0.25 + rnd() * 0.15, b2 = 0.6 + rnd() * 0.15;
+    return 'M' + f1(x1 + j() * 0.25) + ' ' + f1(y1 + j() * 0.25) +
+      'C' + f1(x1 + (x2 - x1) * b1 + nx * j()) + ' ' + f1(y1 + (y2 - y1) * b1 + ny * j()) + ' ' +
+      f1(x1 + (x2 - x1) * b2 + nx * j()) + ' ' + f1(y1 + (y2 - y1) * b2 + ny * j()) + ' ' + f1(x2 + j() * 0.25) + ' ' + f1(y2 + j() * 0.25);
+  }
+  function skCurve(pts, closed) { // Catmull-Rom through points, as cubic Béziers
+    const n = pts.length; if (n < 2) return '';
+    const P = i => pts[closed ? (i + n) % n : Math.max(0, Math.min(n - 1, i))];
+    let d = 'M' + f1(pts[0][0]) + ' ' + f1(pts[0][1]);
+    for (let i = 0; i < (closed ? n : n - 1); i++) {
+      const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
+      d += 'C' + f1(p1[0] + (p2[0] - p0[0]) / 6) + ' ' + f1(p1[1] + (p2[1] - p0[1]) / 6) + ' ' + f1(p2[0] - (p3[0] - p1[0]) / 6) + ' ' + f1(p2[1] - (p3[1] - p1[1]) / 6) + ' ' + f1(p2[0]) + ' ' + f1(p2[1]);
+    }
+    return d + (closed ? 'Z' : '');
+  }
+  function skEllipsePath(b, rnd, r) {
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2, rx = b.w / 2, ry = b.h / 2;
+    if (!r) return 'M' + f1(cx - rx) + ' ' + f1(cy) + 'a' + f1(rx) + ' ' + f1(ry) + ' 0 1 0 ' + f1(rx * 2) + ' 0a' + f1(rx) + ' ' + f1(ry) + ' 0 1 0 ' + f1(-rx * 2) + ' 0Z';
+    const n = 14, a0 = rnd() * Math.PI * 2, pts = [];
+    for (let i = 0; i <= n + 1; i++) {
+      const a = a0 + (i / n) * Math.PI * 2 + (i > n ? 0.25 : 0), k = 1 + (rnd() - 0.5) * 0.05 * r;
+      pts.push([cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k]);
+    }
+    return skCurve(pts, false);
+  }
+  function skPenPath(pts) {
+    if (pts.length < 2) { const [x, y] = pts[0] || [0, 0]; return 'M' + f1(x) + ' ' + f1(y) + 'l0.01 0'; }
+    let d = 'M' + f1(pts[0][0]) + ' ' + f1(pts[0][1]);
+    for (let i = 1; i < pts.length - 1; i++) { const m = [(pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2]; d += 'Q' + f1(pts[i][0]) + ' ' + f1(pts[i][1]) + ' ' + f1(m[0]) + ' ' + f1(m[1]); }
+    const l = pts[pts.length - 1]; return d + 'L' + f1(l[0]) + ' ' + f1(l[1]);
+  }
+  function skOutline(el) { // the stroke path (two passes when sketchy)
+    const rnd = skRng(el.seed || 1), r = el.r || 0, passes = r ? 2 : 1, b = skBox(el);
+    let d = '';
+    for (let p = 0; p < passes; p++) {
+      if (el.t === 'ellipse') d += skEllipsePath(b, rnd, r);
+      else if (el.t === 'rect' || el.t === 'diamond') { const poly = skPoly(el); for (let i = 0; i < 4; i++) d += skLine(...poly[i], ...poly[(i + 1) % 4], rnd, r); }
+      else if (el.t === 'line' || el.t === 'arrow') {
+        for (let i = 1; i < el.pts.length; i++) d += skLine(...el.pts[i - 1], ...el.pts[i], rnd, r);
+        if (el.t === 'arrow' && el.pts.length > 1) {
+          const n = el.pts.length, hl = 12 + (el.sw || 2) * 2.5;
+          const head = (tip, from) => { const a = Math.atan2(tip[1] - from[1], tip[0] - from[0]); return [0.45, -0.45].map(s => skLine(tip[0], tip[1], tip[0] - Math.cos(a + s) * hl, tip[1] - Math.sin(a + s) * hl, rnd, r * 0.5)).join(''); };
+          if ((el.eh || 'arrow') === 'arrow') d += head(el.pts[n - 1], el.pts[n - 2]);
+          if (el.sh === 'arrow') d += head(el.pts[0], el.pts[1]);
+        }
+      }
+    }
+    return d;
+  }
+  function skFillPath(el) {
+    const b = skBox(el);
+    if (el.t === 'ellipse') return skEllipsePath(b, skRng(1), 0);
+    return 'M' + skPoly(el).map(p => f1(p[0]) + ' ' + f1(p[1])).join('L') + 'Z';
+  }
+  function skDash(el) { const w = el.sw || 2; return el.ss === 'dashed' ? (8 + w * 2) + ' ' + (6 + w * 2) : el.ss === 'dotted' ? '0.5 ' + (4 + w * 2.5) : ''; }
+  function skPatternId(c) { return 'skh' + c.replace(/[^a-z0-9]/gi, ''); }
+  function skPattern(defs, c) {
+    const id = skPatternId(c); if (defs.querySelector('#' + id)) return id;
+    const p = document.createElementNS(SVGNS, 'pattern');
+    p.setAttribute('id', id); p.setAttribute('patternUnits', 'userSpaceOnUse'); p.setAttribute('width', '9'); p.setAttribute('height', '9'); p.setAttribute('patternTransform', 'rotate(-40)');
+    p.innerHTML = '<line x1="0" y1="0" x2="0" y2="9" stroke="' + c + '" stroke-width="2.2"/>';
+    defs.appendChild(p); return id;
+  }
+  function skTextLines(el) { return String(el.text || '').split('\n'); }
+  var skMeasureCtx = null;
+  function skMeasure(el) {
+    skMeasureCtx = skMeasureCtx || document.createElement('canvas').getContext('2d');
+    skMeasureCtx.font = el.size + 'px ' + RVSK_FONTS[el.font || 'hand'];
+    const lines = skTextLines(el);
+    el.w = Math.max(8, ...lines.map(l => skMeasureCtx.measureText(l || ' ').width));
+    el.h = lines.length * el.size * 1.25;
+  }
+  function skElNode(el, defs, forExport) {
+    const g = document.createElementNS(SVGNS, 'g');
+    g.setAttribute('opacity', String((el.o == null ? 100 : el.o) / 100));
+    const stroke = skInk(el.stroke || 'ink', forExport);
+    if (el.t === 'text') {
+      const t = document.createElementNS(SVGNS, 'text');
+      t.setAttribute('font-family', RVSK_FONTS[el.font || 'hand']); t.setAttribute('font-size', el.size); t.setAttribute('fill', stroke);
+      skTextLines(el).forEach((line, i) => {
+        const s = document.createElementNS(SVGNS, 'tspan'); s.setAttribute('x', f1(el.x)); s.setAttribute('y', f1(el.y + el.size * (0.95 + i * 1.25))); s.textContent = line || ' '; t.appendChild(s);
+      });
+      g.appendChild(t); return g;
+    }
+    if ((el.t === 'rect' || el.t === 'diamond' || el.t === 'ellipse') && el.fill && el.fill !== 'transparent') {
+      const fp = document.createElementNS(SVGNS, 'path'); fp.setAttribute('d', skFillPath(el));
+      fp.setAttribute('fill', el.fs === 'solid' ? el.fill : 'url(#' + skPattern(defs, el.fill) + ')'); fp.setAttribute('stroke', 'none');
+      g.appendChild(fp);
+    }
+    const p = document.createElementNS(SVGNS, 'path');
+    p.setAttribute('d', el.t === 'pen' ? skPenPath(el.pts) : skOutline(el));
+    p.setAttribute('fill', 'none'); p.setAttribute('stroke', stroke); p.setAttribute('stroke-width', el.t === 'pen' ? (el.sw || 2) * 1.3 : (el.sw || 2));
+    p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round');
+    const dash = el.t === 'pen' ? '' : skDash(el); if (dash) p.setAttribute('stroke-dasharray', dash);
+    g.appendChild(p); return g;
+  }
+
+  // ---- view ----
+  function skBuild() {
+    const host = $('sketch-view'); if (!host || rvsk.built) return;
+    rvsk.built = true;
+    host.innerHTML = '';
+    const svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('class', 'rvsk-svg');
+    svg.innerHTML = '<defs></defs><g class="rvsk-world"><g class="rvsk-els"></g><g class="rvsk-ui"></g></g>';
+    host.appendChild(svg);
+    const bar = h('div', 'rvsk-bar');
+    RVSK_TOOLS.forEach(([id, icon, label, key], i) => {
+      const b = h('button', 'rvsk-tool', '<span class="material-symbols-outlined">' + icon + '</span><kbd>' + (i < 9 ? i + 1 : 0) + '</kbd>');
+      b.type = 'button'; b.dataset.tool = id; b.title = label + ' — ' + key + ' or ' + (i < 9 ? i + 1 : 0); b.onclick = () => skSetTool(id); bar.appendChild(b);
+    });
+    const lock = h('button', 'rvsk-tool rvsk-lock', '<span class="material-symbols-outlined">lock_open</span>'); lock.type = 'button'; lock.title = 'Keep the tool after drawing (Q)';
+    lock.onclick = () => { rvsk.lock = !rvsk.lock; skChrome(); }; bar.prepend(lock);
+    host.appendChild(bar);
+    host.appendChild(h('div', 'rvsk-props'));
+    const foot = h('div', 'rvsk-foot');
+    foot.innerHTML = '<div class="rvsk-group"><button type="button" data-z="-" title="Zoom out"><span class="material-symbols-outlined">remove</span></button><button type="button" data-z="0" class="rvsk-zoom" title="Reset zoom">100%</button><button type="button" data-z="+" title="Zoom in"><span class="material-symbols-outlined">add</span></button></div>' +
+      '<div class="rvsk-group"><button type="button" data-a="undo" title="Undo (⌘Z)"><span class="material-symbols-outlined">undo</span></button><button type="button" data-a="redo" title="Redo (⇧⌘Z)"><span class="material-symbols-outlined">redo</span></button></div>' +
+      '<div class="rvsk-group"><button type="button" data-a="fit" title="Zoom to fit the drawing"><span class="material-symbols-outlined">fit_screen</span></button></div>';
+    foot.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.z === '+') skZoomAt(1.2); else if (b.dataset.z === '-') skZoomAt(1 / 1.2); else if (b.dataset.z === '0') { rvsk.view.z = 1; skApplyView(); }
+      else if (b.dataset.a === 'undo') skUndo(); else if (b.dataset.a === 'redo') skRedo(); else if (b.dataset.a === 'fit') skFit();
+    };
+    host.appendChild(foot);
+    const acts = h('div', 'rvsk-acts');
+    acts.innerHTML = '<button type="button" data-a="export" title="Save the drawing as an SVG picture next to this sketch"><span class="material-symbols-outlined">image</span>Export SVG</button>';
+    acts.onclick = e => { if (e.target.closest('[data-a="export"]')) skExport(); };
+    host.appendChild(acts);
+    host.appendChild(h('div', 'rvsk-empty', 'Pick a tool above, or press R, O, A, P or T, then drag on the board.'));
+    svg.addEventListener('pointerdown', skDown);
+    svg.addEventListener('pointermove', skMove);
+    svg.addEventListener('pointerup', skUp);
+    svg.addEventListener('pointercancel', skUp);
+    svg.addEventListener('dblclick', skDbl);
+    svg.addEventListener('wheel', skWheel, { passive: false });
+    new ResizeObserver(() => skApplyView()).observe(host);
+  }
+  function skSvg() { return document.querySelector('#sketch-view .rvsk-svg'); }
+  function skToWorld(e) { const r = skSvg().getBoundingClientRect(), v = rvsk.view; return [(e.clientX - r.left - v.x) / v.z, (e.clientY - r.top - v.y) / v.z]; }
+  function skApplyView() {
+    const svg = skSvg(); if (!svg) return;
+    const v = rvsk.view; svg.querySelector('.rvsk-world').setAttribute('transform', 'translate(' + f1(v.x) + ' ' + f1(v.y) + ') scale(' + v.z + ')');
+    svg.style.backgroundPosition = f1(v.x) + 'px ' + f1(v.y) + 'px'; svg.style.backgroundSize = (22 * v.z) + 'px ' + (22 * v.z) + 'px';
+    const z = document.querySelector('#sketch-view .rvsk-zoom'); if (z) z.textContent = Math.round(v.z * 100) + '%';
+    if (rvsk.path) try { localStorage.setItem('rv-sketch-view:' + rvsk.path, JSON.stringify(v)); } catch (_) {}
+    skRenderUI();
+  }
+  function skZoomAt(k, cx, cy) {
+    const svg = skSvg(); if (!svg) return; const r = svg.getBoundingClientRect(), v = rvsk.view;
+    if (cx == null) { cx = r.width / 2; cy = r.height / 2; }
+    const z = Math.max(0.1, Math.min(8, v.z * k)); v.x = cx - (cx - v.x) * (z / v.z); v.y = cy - (cy - v.y) * (z / v.z); v.z = z; skApplyView();
+  }
+  function skFit() {
+    if (!rvsk.els.length) { rvsk.view = { x: 0, y: 0, z: 1 }; skApplyView(); return; }
+    const bb = skAllBox(rvsk.els), r = skSvg().getBoundingClientRect();
+    const z = Math.max(0.1, Math.min(2, Math.min((r.width - 160) / (bb.w || 1), (r.height - 200) / (bb.h || 1))));
+    rvsk.view = { z, x: r.width / 2 - (bb.x + bb.w / 2) * z, y: r.height / 2 - (bb.y + bb.h / 2) * z }; skApplyView();
+  }
+  function skAllBox(list) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    list.forEach(el => { const b = skBox(el), p = (el.sw || 2) + 2; x0 = Math.min(x0, b.x - p); y0 = Math.min(y0, b.y - p); x1 = Math.max(x1, b.x + b.w + p); y1 = Math.max(y1, b.y + b.h + p); });
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  function skRender() {
+    const svg = skSvg(); if (!svg) return;
+    const defs = svg.querySelector('defs'), g = svg.querySelector('.rvsk-els');
+    defs.innerHTML = ''; g.innerHTML = '';
+    rvsk.els.forEach(el => { if (rvsk.editing && rvsk.editing.id === el.id) return; g.appendChild(skElNode(el, defs)); });
+    const empty = document.querySelector('#sketch-view .rvsk-empty'); if (empty) empty.hidden = rvsk.els.length > 0;
+    skRenderUI();
+  }
+  var skHandleSize = 9;
+  function skHandles() { // [name, x, y] in world coords for the single selected element
+    if (rvsk.sel.size !== 1) return [];
+    const el = rvsk.els.find(e => rvsk.sel.has(e.id)); if (!el) return [];
+    if (el.t === 'line' || el.t === 'arrow') return el.pts.map((p, i) => ['p' + i, p[0], p[1]]);
+    if (el.t === 'text') return [];
+    const b = skBox(el), pad = 6 / rvsk.view.z;
+    return [['nw', b.x - pad, b.y - pad], ['ne', b.x + b.w + pad, b.y - pad], ['se', b.x + b.w + pad, b.y + b.h + pad], ['sw', b.x - pad, b.y + b.h + pad]];
+  }
+  function skRenderUI() {
+    const svg = skSvg(); if (!svg) return;
+    const ui = svg.querySelector('.rvsk-ui'), z = rvsk.view.z; ui.innerHTML = '';
+    const add = (tag, attrs) => { const n = document.createElementNS(SVGNS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); ui.appendChild(n); return n; };
+    const sel = rvsk.els.filter(e => rvsk.sel.has(e.id));
+    sel.forEach(el => { const b = skBox(el), p = 6 / z; add('rect', { x: b.x - p, y: b.y - p, width: b.w + 2 * p, height: b.h + 2 * p, class: 'rvsk-selbox', 'stroke-width': 1 / z, 'stroke-dasharray': (4 / z) + ' ' + (3 / z) }); });
+    if (sel.length > 1) { const b = skAllBox(sel), p = 10 / z; add('rect', { x: b.x - p, y: b.y - p, width: b.w + 2 * p, height: b.h + 2 * p, class: 'rvsk-selbox', 'stroke-width': 1 / z }); }
+    const hs = skHandleSize / z;
+    skHandles().forEach(([, x, y]) => add('rect', { x: x - hs / 2, y: y - hs / 2, width: hs, height: hs, rx: 2 / z, class: 'rvsk-handle', 'stroke-width': 1.2 / z }));
+    const d = rvsk.drag; if (d && d.kind === 'marquee') {
+      const x = Math.min(d.start[0], d.cur[0]), y = Math.min(d.start[1], d.cur[1]);
+      add('rect', { x, y, width: Math.abs(d.cur[0] - d.start[0]), height: Math.abs(d.cur[1] - d.start[1]), class: 'rvsk-marquee', 'stroke-width': 1 / z });
+    }
+  }
+  function skChrome() { // toolbar state and the properties panel
+    document.querySelectorAll('#sketch-view .rvsk-tool[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === rvsk.tool));
+    const lock = document.querySelector('#sketch-view .rvsk-lock'); if (lock) { lock.classList.toggle('on', rvsk.lock); lock.querySelector('span').textContent = rvsk.lock ? 'lock' : 'lock_open'; }
+    const svg = skSvg(); if (svg) svg.dataset.tool = rvsk.space ? 'hand' : rvsk.tool;
+    skProps();
+  }
+  function skSetTool(t) { if (rvsk.editing) skEndText(); rvsk.tool = t; if (t !== 'select') rvsk.sel.clear(); skChrome(); skRenderUI(); }
+
+  // ---- properties ----
+  function skProps() {
+    const box = document.querySelector('#sketch-view .rvsk-props'); if (!box) return;
+    const sel = rvsk.els.filter(e => rvsk.sel.has(e.id));
+    const drawing = ['rect', 'diamond', 'ellipse', 'arrow', 'line', 'pen', 'text'].includes(rvsk.tool);
+    if (!sel.length && !drawing) { box.hidden = true; return; }
+    box.hidden = false;
+    const kinds = new Set(sel.length ? sel.map(e => e.t) : [rvsk.tool]);
+    const cur = k => sel.length ? sel[0][k] : rvsk.style[k];
+    const has = list => [...kinds].some(k => list.includes(k));
+    const row = (label, inner) => '<div class="rvsk-prop"><div class="rvsk-plabel">' + label + '</div><div class="rvsk-pbtns">' + inner + '</div></div>';
+    const opt = (k, v, inner, title) => '<button type="button" data-k="' + k + '" data-v="' + v + '" title="' + (title || '') + '" class="' + (String(cur(k)) === String(v) ? 'on' : '') + '">' + inner + '</button>';
+    const sw = (k, c) => opt(k, c, '<i style="background:' + (c === 'transparent' ? 'transparent' : skInk(c)) + '"' + (c === 'transparent' ? ' class="none"' : '') + '></i>', c === 'ink' ? 'Ink' : c === 'transparent' ? 'None' : c);
+    let html = row('Stroke', RVSK_STROKES.map(c => sw('stroke', c)).join(''));
+    if (has(['rect', 'diamond', 'ellipse'])) {
+      html += row('Background', RVSK_FILLS.map(c => sw('fill', c)).join(''));
+      html += row('Fill', opt('fs', 'hachure', '<span class="material-symbols-outlined">texture</span>', 'Hatched') + opt('fs', 'solid', '<span class="material-symbols-outlined">square</span>', 'Solid'));
+    }
+    if (has(['rect', 'diamond', 'ellipse', 'arrow', 'line', 'pen'])) html += row('Stroke width', [1, 2, 4].map(w => opt('sw', w, '<b style="height:' + w + 'px"></b>', ['Thin', 'Bold', 'Extra bold'][[1, 2, 4].indexOf(w)])).join(''));
+    if (has(['rect', 'diamond', 'ellipse', 'arrow', 'line'])) {
+      html += row('Stroke style', opt('ss', 'solid', '<b class="ln"></b>', 'Solid') + opt('ss', 'dashed', '<b class="ln dashed"></b>', 'Dashed') + opt('ss', 'dotted', '<b class="ln dotted"></b>', 'Dotted'));
+      html += row('Sloppiness', opt('r', 0, 'Neat', 'Straight lines') + opt('r', 1, 'Sketchy', 'Hand-drawn') + opt('r', 2, 'Loose', 'Very hand-drawn'));
+    }
+    if (has(['arrow'])) {
+      const shOn = cur('sh') === 'arrow', ehOn = (cur('eh') || 'arrow') === 'arrow';
+      const tog = (k, on, icon, title) => '<button type="button" data-k="' + k + '" data-v="' + (on ? 'none' : 'arrow') + '" title="' + title + '" class="' + (on ? 'on' : '') + '"><span class="material-symbols-outlined">' + icon + '</span></button>';
+      html += row('Arrowheads', tog('sh', shOn, 'west', 'Head at the start') + tog('eh', ehOn, 'east', 'Head at the end'));
+    }
+    if (has(['text'])) {
+      html += row('Font', opt('font', 'hand', '<span style="font-family:' + RVSK_FONTS.hand.replace(/"/g, '') + '">Hand</span>', 'Handwritten') + opt('font', 'sans', 'Sans', 'Space Grotesk') + opt('font', 'mono', '<span style="font-family:Space Mono">Code</span>', 'Space Mono'));
+      html += row('Size', opt('size', 16, 'S') + opt('size', 20, 'M') + opt('size', 28, 'L') + opt('size', 40, 'XL'));
+    }
+    html += '<div class="rvsk-prop"><div class="rvsk-plabel">Opacity <span>' + (cur('o') == null ? 100 : cur('o')) + '</span></div><input type="range" min="10" max="100" step="10" value="' + (cur('o') == null ? 100 : cur('o')) + '" data-k="o"></div>';
+    if (sel.length) html += row('Layers', '<button type="button" data-a="back" title="Send to back"><span class="material-symbols-outlined">flip_to_back</span></button><button type="button" data-a="front" title="Bring to front"><span class="material-symbols-outlined">flip_to_front</span></button>') +
+      row('Actions', '<button type="button" data-a="dup" title="Duplicate (⌘D)"><span class="material-symbols-outlined">content_copy</span></button><button type="button" data-a="del" title="Delete (Delete)"><span class="material-symbols-outlined">delete</span></button>');
+    box.innerHTML = html;
+    box.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.a) { skAction(b.dataset.a); return; }
+      let v = b.dataset.v; if (['sw', 'r', 'size'].includes(b.dataset.k)) v = +v;
+      skApply(b.dataset.k, v);
+    };
+    box.oninput = e => { if (e.target.dataset.k === 'o') { skApply('o', +e.target.value, true); e.target.previousElementSibling.querySelector('span').textContent = e.target.value; } };
+    box.onchange = e => { if (e.target.dataset.k === 'o') skEnd(); };
+  }
+  function skApply(k, v, live) {
+    rvsk.style[k] = v;
+    const sel = rvsk.els.filter(e => rvsk.sel.has(e.id));
+    if (sel.length) {
+      if (!rvsk.before) skBegin();
+      sel.forEach(el => { if (k === 'fill' || k === 'fs') { if (!['rect', 'diamond', 'ellipse'].includes(el.t)) return; } el[k] = v; if (el.t === 'text' && (k === 'font' || k === 'size')) skMeasure(el); });
+      skRender(); if (!live) skEnd();
+    }
+    if (!live) skProps();
+  }
+  function skAction(a) {
+    const sel = rvsk.els.filter(e => rvsk.sel.has(e.id)); if (!sel.length) return;
+    skBegin();
+    if (a === 'del') { rvsk.els = rvsk.els.filter(e => !rvsk.sel.has(e.id)); rvsk.sel.clear(); }
+    else if (a === 'front') rvsk.els = rvsk.els.filter(e => !rvsk.sel.has(e.id)).concat(sel);
+    else if (a === 'back') rvsk.els = sel.concat(rvsk.els.filter(e => !rvsk.sel.has(e.id)));
+    else if (a === 'dup') skPaste(sel, 16);
+    skEnd(); skRender(); skProps();
+  }
+  function skPaste(list, off) {
+    const copies = JSON.parse(JSON.stringify(list)).map(el => {
+      el.id = skId(); el.seed = Math.floor(Math.random() * 2 ** 31);
+      if (el.pts) el.pts = el.pts.map(([x, y]) => [x + off, y + off]); else { el.x += off; el.y += off; }
+      return el;
+    });
+    rvsk.els = rvsk.els.concat(copies); rvsk.sel = new Set(copies.map(e => e.id));
+  }
+
+  // ---- undo and saving ----
+  function skBegin() { rvsk.before = JSON.stringify(rvsk.els); }
+  function skEnd() {
+    if (rvsk.before == null) return;
+    const now = JSON.stringify(rvsk.els);
+    if (now !== rvsk.before) { rvsk.undo.push(rvsk.before); if (rvsk.undo.length > 200) rvsk.undo.shift(); rvsk.redo = []; skSaveSoon(); }
+    rvsk.before = null;
+  }
+  function skUndo() { if (!rvsk.undo.length) return; rvsk.redo.push(JSON.stringify(rvsk.els)); rvsk.els = JSON.parse(rvsk.undo.pop()); rvsk.sel.clear(); skRender(); skProps(); skSaveSoon(); }
+  function skRedo() { if (!rvsk.redo.length) return; rvsk.undo.push(JSON.stringify(rvsk.els)); rvsk.els = JSON.parse(rvsk.redo.pop()); rvsk.sel.clear(); skRender(); skProps(); skSaveSoon(); }
+  function skDoc() { return { type: 'rust-vault-sketch', version: 1, elements: rvsk.els }; }
+  function skSaveSoon() { clearTimeout(rvsk.saveT); rvsk.saveT = setTimeout(skSaveNow, 500); }
+  async function skSaveNow(keepalive) {
+    clearTimeout(rvsk.saveT); rvsk.saveT = null;
+    if (!rvsk.path || !rvsk.dirtyFor) return;
+    const path = rvsk.path, body = JSON.stringify(skDoc());
+    rvsk.dirtyFor = null;
+    try { await rvJson('/api/sketch?path=' + encodeURIComponent(path), { method: 'PUT', body, keepalive: !!keepalive, headers: { 'Content-Type': 'application/json' } }); }
+    catch (e) { rvToast('Could not save the sketch: ' + e.message, true); }
+  }
+  var _skSaveSoon = skSaveSoon;
+  skSaveSoon = function () { rvsk.dirtyFor = rvsk.path; _skSaveSoon(); };
+  function skFlush() { if (rvsk.editing) skEndText(); if (rvsk.saveT) skSaveNow(true); }
+  window.addEventListener('pagehide', skFlush);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) skFlush(); });
+
+  async function rvskShow(path) {
+    skBuild();
+    if (rvsk.loadedFor === path) { skApplyView(); skRender(); skChrome(); return; }
+    skFlush();
+    rvsk.path = path; rvsk.loadedFor = path; rvsk.els = []; rvsk.sel.clear(); rvsk.undo = []; rvsk.redo = [];
+    try { rvsk.view = JSON.parse(localStorage.getItem('rv-sketch-view:' + path) || 'null') || { x: 80, y: 80, z: 1 }; } catch (_) { rvsk.view = { x: 80, y: 80, z: 1 }; }
+    skApplyView(); skRender(); skChrome();
+    try {
+      const r = await rvJson('/api/sketch?path=' + encodeURIComponent(path));
+      if (rvsk.path !== path) return;
+      if (!r.data) { rvsk.loadedFor = null; rvsk.path = null; rvToast('This sketch file is not valid JSON, so it was left untouched.', true); return; }
+      rvsk.els = Array.isArray(r.data.elements) ? r.data.elements.filter(e => e && typeof e === 'object' && e.t) : [];
+      skRender(); skChrome();
+    } catch (e) { rvToast('Could not open the sketch: ' + e.message, true); }
+  }
+
+  // ---- pointer ----
+  function skTopHit(p) { const tol = 5 / rvsk.view.z; for (let i = rvsk.els.length - 1; i >= 0; i--) if (skHit(rvsk.els[i], p, tol)) return rvsk.els[i]; return null; }
+  function skDown(e) {
+    if (rvsk.editing) { skEndText(); return; }
+    const svg = skSvg(); svg.setPointerCapture(e.pointerId);
+    const p = skToWorld(e);
+    if (rvsk.space || rvsk.tool === 'hand' || e.button === 1) { rvsk.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, vx: rvsk.view.x, vy: rvsk.view.y }; svg.classList.add('panning'); return; }
+    if (e.button !== 0) return;
+    const t = rvsk.tool;
+    if (t === 'select') {
+      const hs = (skHandleSize + 4) / rvsk.view.z, hit = skHandles().find(([, x, y]) => Math.abs(p[0] - x) <= hs / 2 && Math.abs(p[1] - y) <= hs / 2);
+      if (hit) { const el = rvsk.els.find(x => rvsk.sel.has(x.id)); skBegin(); rvsk.drag = { kind: 'handle', h: hit[0], el, orig: JSON.parse(JSON.stringify(el)), box: skBox(el) }; return; }
+      // Inside an already selected shape counts as a hit, so unfilled shapes can be dragged from the middle.
+      const inSel = !e.shiftKey && rvsk.els.slice().reverse().find(x => rvsk.sel.has(x.id) && (b => p[0] >= b.x && p[0] <= b.x + b.w && p[1] >= b.y && p[1] <= b.y + b.h)(skBox(x)));
+      const el = inSel || skTopHit(p);
+      if (el) {
+        if (e.shiftKey) { if (rvsk.sel.has(el.id)) rvsk.sel.delete(el.id); else rvsk.sel.add(el.id); }
+        else if (!rvsk.sel.has(el.id)) rvsk.sel = new Set([el.id]);
+        if (e.altKey) { skBegin(); skPaste(rvsk.els.filter(x => rvsk.sel.has(x.id)), 0); }
+        else skBegin();
+        rvsk.drag = { kind: 'move', last: p, moved: false };
+      } else {
+        if (!e.shiftKey) rvsk.sel.clear();
+        rvsk.drag = { kind: 'marquee', start: p, cur: p, base: new Set(rvsk.sel) };
+      }
+      skRenderUI(); skProps(); return;
+    }
+    if (t === 'eraser') { skBegin(); rvsk.drag = { kind: 'erase' }; skErase(p); return; }
+    if (t === 'text') { e.preventDefault(); skNewText(p); return; }
+    skBegin();
+    const s = rvsk.style, el = { id: skId(), t, seed: Math.floor(Math.random() * 2 ** 31), stroke: s.stroke, sw: s.sw, ss: s.ss, r: s.r, o: s.o };
+    if (t === 'pen') el.pts = [p];
+    else if (t === 'line' || t === 'arrow') { el.pts = [p, p]; if (t === 'arrow') { el.sh = s.sh; el.eh = s.eh; } }
+    else Object.assign(el, { x: p[0], y: p[1], w: 0, h: 0, fill: s.fill, fs: s.fs });
+    rvsk.els.push(el); rvsk.drag = { kind: 'create', el, start: p };
+    skRender();
+  }
+  function skMove(e) {
+    const d = rvsk.drag; if (!d) return;
+    if (d.kind === 'pan') { rvsk.view.x = d.vx + e.clientX - d.sx; rvsk.view.y = d.vy + e.clientY - d.sy; skApplyView(); return; }
+    const p = skToWorld(e);
+    if (d.kind === 'move') {
+      const dx = p[0] - d.last[0], dy = p[1] - d.last[1]; if (!dx && !dy) return;
+      rvsk.els.forEach(el => { if (!rvsk.sel.has(el.id)) return; if (el.pts) el.pts = el.pts.map(([x, y]) => [x + dx, y + dy]); else { el.x += dx; el.y += dy; } });
+      d.last = p; d.moved = true; skRender(); return;
+    }
+    if (d.kind === 'marquee') {
+      d.cur = p; const x0 = Math.min(d.start[0], p[0]), x1 = Math.max(d.start[0], p[0]), y0 = Math.min(d.start[1], p[1]), y1 = Math.max(d.start[1], p[1]);
+      rvsk.sel = new Set(d.base); rvsk.els.forEach(el => { const b = skBox(el); if (b.x >= x0 && b.y >= y0 && b.x + b.w <= x1 && b.y + b.h <= y1) rvsk.sel.add(el.id); });
+      skRenderUI(); return;
+    }
+    if (d.kind === 'erase') { skErase(p); return; }
+    if (d.kind === 'create') {
+      const el = d.el;
+      if (el.t === 'pen') { const l = el.pts[el.pts.length - 1]; if (Math.hypot(p[0] - l[0], p[1] - l[1]) * rvsk.view.z > 1.5) el.pts.push(p); }
+      else if (el.pts) el.pts[1] = e.shiftKey ? skSnap45(d.start, p) : p;
+      else { let w = p[0] - d.start[0], hgt = p[1] - d.start[1]; if (e.shiftKey) { const m = Math.max(Math.abs(w), Math.abs(hgt)); w = Math.sign(w || 1) * m; hgt = Math.sign(hgt || 1) * m; } el.x = d.start[0]; el.y = d.start[1]; el.w = w; el.h = hgt; }
+      skRender(); return;
+    }
+    if (d.kind === 'handle') {
+      const el = d.el, o = d.orig;
+      if (d.h[0] === 'p') { el.pts[+d.h.slice(1)] = e.shiftKey ? skSnap45(el.pts[+d.h.slice(1) === 0 ? 1 : 0], p) : p; skRender(); return; }
+      const b = d.box, ax = d.h.includes('w') ? b.x + b.w : b.x, ay = d.h.includes('n') ? b.y + b.h : b.y;
+      let nx = Math.min(ax, p[0]), ny = Math.min(ay, p[1]), nw = Math.abs(p[0] - ax), nh = Math.abs(p[1] - ay);
+      if (e.shiftKey && b.w && b.h) { const k = Math.max(nw / b.w, nh / b.h); nw = b.w * k; nh = b.h * k; nx = p[0] < ax ? ax - nw : ax; ny = p[1] < ay ? ay - nh : ay; }
+      if (el.pts) { const sx = b.w ? nw / b.w : 1, sy = b.h ? nh / b.h : 1; el.pts = o.pts.map(([x, y]) => [nx + (x - b.x) * sx, ny + (y - b.y) * sy]); }
+      else Object.assign(el, { x: nx, y: ny, w: Math.max(nw, 2), h: Math.max(nh, 2) });
+      skRender();
+    }
+  }
+  function skSnap45(a, p) { const dx = p[0] - a[0], dy = p[1] - a[1], ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), len = Math.hypot(dx, dy); return [a[0] + Math.cos(ang) * len, a[1] + Math.sin(ang) * len]; }
+  function skErase(p) { const el = skTopHit(p); if (el) { rvsk.els = rvsk.els.filter(x => x !== el); rvsk.sel.delete(el.id); skRender(); } }
+  function skUp(e) {
+    const d = rvsk.drag; rvsk.drag = null;
+    const svg = skSvg(); if (svg) svg.classList.remove('panning');
+    if (!d) return;
+    if (d.kind === 'create') {
+      const el = d.el, b = skBox(el), tiny = el.t === 'pen' ? false : Math.max(b.w, b.h) * rvsk.view.z < 4;
+      if (tiny) { rvsk.els = rvsk.els.filter(x => x !== el); rvsk.before = null; skRender(); return; }
+      if (!el.pts) skNorm(el);
+      skEnd(); rvsk.sel = new Set([el.id]);
+      if (!rvsk.lock && el.t !== 'pen') rvsk.tool = 'select';
+      skRender(); skChrome(); return;
+    }
+    if (d.kind === 'move' || d.kind === 'handle' || d.kind === 'erase') { skEnd(); skRender(); skProps(); }
+    if (d.kind === 'marquee') { skRenderUI(); skProps(); }
+  }
+  function skWheel(e) {
+    e.preventDefault();
+    const r = skSvg().getBoundingClientRect();
+    if (e.ctrlKey || e.metaKey) skZoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+    else { rvsk.view.x -= e.deltaX; rvsk.view.y -= e.deltaY; skApplyView(); }
+  }
+  function skDbl(e) {
+    const p = skToWorld(e), el = skTopHit(p);
+    if (el && el.t === 'text') { skEditText(el); return; }
+    if (!el) skNewText(p);
+  }
+
+  // ---- text ----
+  function skNewText(p) {
+    const s = rvsk.style, el = { id: skId(), t: 'text', x: p[0], y: p[1] - s.size * 0.6, text: '', stroke: s.stroke, font: s.font, size: s.size, o: s.o, seed: 1 };
+    skBegin(); rvsk.els.push(el); skMeasure(el); skEditText(el, true);
+  }
+  function skEditText(el, isNew) {
+    if (!isNew) skBegin();
+    rvsk.editing = el; rvsk.sel = new Set([el.id]); skRender();
+    const host = $('sketch-view'), v = rvsk.view, r = skSvg().getBoundingClientRect(), hr = host.getBoundingClientRect();
+    const ta = document.createElement('textarea'); ta.className = 'rvsk-text'; ta.value = el.text || ''; ta.spellcheck = false;
+    Object.assign(ta.style, { left: (r.left - hr.left + v.x + el.x * v.z) + 'px', top: (r.top - hr.top + v.y + el.y * v.z) + 'px', fontFamily: RVSK_FONTS[el.font || 'hand'], fontSize: (el.size * v.z) + 'px', color: skInk(el.stroke || 'ink'), lineHeight: '1.25' });
+    const fit = () => { ta.style.height = '0'; ta.style.height = ta.scrollHeight + 'px'; ta.style.width = '0'; ta.style.width = Math.max(40, ta.scrollWidth + 8) + 'px'; };
+    ta.oninput = fit;
+    ta.onkeydown = ev => { ev.stopPropagation(); if (ev.key === 'Escape' || (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey))) { ev.preventDefault(); skEndText(); } };
+    ta.onblur = () => skEndText();
+    host.appendChild(ta); fit(); ta.focus(); setTimeout(() => { if (rvsk.textarea === ta) ta.focus(); }, 0);
+    rvsk.textarea = ta;
+  }
+  function skEndText() {
+    const el = rvsk.editing, ta = rvsk.textarea; if (!el) return;
+    rvsk.editing = null; rvsk.textarea = null;
+    if (ta) { el.text = ta.value.replace(/\s+$/, ''); ta.onblur = null; ta.remove(); }
+    if (!el.text) { rvsk.els = rvsk.els.filter(x => x !== el); rvsk.sel.delete(el.id); } else skMeasure(el);
+    skEnd(); if (!rvsk.lock) rvsk.tool = 'select'; skRender(); skChrome();
+  }
+
+  // ---- keyboard ----
+  document.addEventListener('keydown', e => {
+    const view = $('sketch-view'); if (!view || view.hidden || rvsk.editing) return;
+    const tg = e.target && e.target.closest ? e.target : null; if (tg && tg.closest('input,textarea,select,[contenteditable="true"],.cm-editor')) return;
+    if (document.querySelector('.rv-modal:not([hidden]), .rvs-overlay:not([hidden])')) return;
+    const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+    let done = true;
+    if (k === ' ' && !mod) { if (!rvsk.space) { rvsk.space = true; skChrome(); } }
+    else if (mod && k === 'z') { if (e.shiftKey) skRedo(); else skUndo(); }
+    else if (mod && k === 'y') skRedo();
+    else if (mod && k === 'a') { rvsk.sel = new Set(rvsk.els.map(x => x.id)); rvsk.tool = 'select'; skChrome(); skRenderUI(); }
+    else if (mod && k === 'd') skAction('dup');
+    else if (mod && k === 'c') { rvsk.clip = JSON.stringify(rvsk.els.filter(x => rvsk.sel.has(x.id))); done = rvsk.sel.size > 0; }
+    else if (mod && k === 'x') { rvsk.clip = JSON.stringify(rvsk.els.filter(x => rvsk.sel.has(x.id))); skAction('del'); }
+    else if (mod && k === 'v') { if (rvsk.clip) { skBegin(); skPaste(JSON.parse(rvsk.clip), 24); skEnd(); skRender(); skProps(); } else done = false; }
+    else if (mod) done = false;
+    else if (k === 'delete' || k === 'backspace') skAction('del');
+    else if (k === 'escape') { rvsk.sel.clear(); rvsk.tool = 'select'; skChrome(); skRenderUI(); }
+    else if (k === 'enter' && rvsk.sel.size === 1) { const el = rvsk.els.find(x => rvsk.sel.has(x.id)); if (el && el.t === 'text') skEditText(el); else done = false; }
+    else if (k.startsWith('arrow') && rvsk.sel.size) {
+      const n = e.shiftKey ? 10 : 1, dx = k === 'arrowleft' ? -n : k === 'arrowright' ? n : 0, dy = k === 'arrowup' ? -n : k === 'arrowdown' ? n : 0;
+      skBegin(); rvsk.els.forEach(el => { if (!rvsk.sel.has(el.id)) return; if (el.pts) el.pts = el.pts.map(([x, y]) => [x + dx, y + dy]); else { el.x += dx; el.y += dy; } }); skEnd(); skRender();
+    }
+    else if (k === 'q') { rvsk.lock = !rvsk.lock; skChrome(); }
+    else {
+      const byKey = RVSK_TOOLS.findIndex(([, , , key]) => key.toLowerCase() === k), byNum = /^[0-9]$/.test(k) ? (k === '0' ? 9 : +k - 1) : -1;
+      const i = byKey >= 0 ? byKey : byNum; if (i >= 0 && RVSK_TOOLS[i]) skSetTool(RVSK_TOOLS[i][0]); else done = false;
+    }
+    if (done) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  document.addEventListener('keyup', e => { if (e.key === ' ' && rvsk.space) { rvsk.space = false; skChrome(); } });
+
+  // ---- export ----
+  function skExportSvg() {
+    const els = rvsk.els; if (!els.length) return null;
+    const bb = skAllBox(els), pad = 24, svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('xmlns', SVGNS); svg.setAttribute('viewBox', [f1(bb.x - pad), f1(bb.y - pad), f1(bb.w + pad * 2), f1(bb.h + pad * 2)].join(' '));
+    svg.setAttribute('width', Math.ceil(bb.w + pad * 2)); svg.setAttribute('height', Math.ceil(bb.h + pad * 2));
+    const defs = document.createElementNS(SVGNS, 'defs'); svg.appendChild(defs);
+    const bg = document.createElementNS(SVGNS, 'rect'); bg.setAttribute('x', bb.x - pad); bg.setAttribute('y', bb.y - pad); bg.setAttribute('width', bb.w + pad * 2); bg.setAttribute('height', bb.h + pad * 2); bg.setAttribute('fill', '#FCFAF9'); svg.appendChild(bg);
+    els.forEach(el => svg.appendChild(skElNode(el, defs, true)));
+    return new XMLSerializer().serializeToString(svg);
+  }
+  async function skExport() {
+    if (!rvsk.path) return;
+    const svg = skExportSvg(); if (!svg) { rvToast('Draw something first'); return; }
+    await skSaveNow();
+    try {
+      const r = await rvJson('/api/sketch?export=svg&path=' + encodeURIComponent(rvsk.path), { method: 'POST', body: svg, headers: { 'Content-Type': 'image/svg+xml' } });
+      rvToast('Saved ' + r.path + ' — embed it in a note with ![[' + r.path.split('/').pop() + ']]');
+    } catch (e) { rvToast('Export failed: ' + e.message, true); }
+  }
+
+  // ---- tabs, files and commands ----
+  async function rvNewSketch() {
+    let folder = '';
+    if (rvSettings.canvasLocation === 'current' && currentFile && currentFile.includes('/')) folder = currentFile.split('/').slice(0, -1).join('/') + '/';
+    try {
+      const r = await rvJson('/api/sketch?path=' + encodeURIComponent(folder + 'Untitled.sketch'), { method: 'POST', body: JSON.stringify({ type: 'rust-vault-sketch', version: 1, elements: [] }), headers: { 'Content-Type': 'application/json' } });
+      await rvLoadSketches(); renderSidebar(files);
+      rvOpenSketchFile(r.path);
+      skSetTool('rect');
+    } catch (e) { rvToast('Could not create the sketch: ' + e.message, true); }
+  }
+  function rvOpenSketchFile(path) {
+    let t = tabs.find(x => x.type === 'sketch' && x.file === path);
+    if (!t) {
+      const cur = rvActiveTab();
+      if (cur && cur.type === 'new') t = cur;
+      else { tabCounter++; t = { id: 'tab-' + tabCounter }; tabs.push(t); }
+      Object.assign(t, { type: 'sketch', file: path, title: baseName(path).replace(/\.sketch$/, ''), icon: 'gesture' });
+    }
+    activateTab(t.id);
+  }
+  RV_MAIN_VIEWS.push('sketch-view');
+  var _rvskActivate = activateTab;
+  activateTab = function (id) {
+    const t = tabs.find(x => x.id === id); if (!t) return;
+    if (t.type !== 'sketch') { skFlush(); return _rvskActivate(id); }
+    if (typeof rvc !== 'undefined' && rvc.editing) rvcEndEdit();
+    if (typeof rvcFlush === 'function') rvcFlush();
+    if (['graph', 'canvas', 'publish', 'sync'].includes(currentView)) _rvTvSwitch('workspace');
+    activeTabId = id; renderTabs();
+    rvHideMainViews('sketch-view');
+    $('status-view').textContent = 'Sketch'; $('status-file').textContent = t.file || 'Sketch';
+    rvUpdateViewHeader();
+    rvskShow(t.file);
+  };
+  var _rvskSwitch = switchDesktopView;
+  switchDesktopView = function (view) {
+    const r = _rvskSwitch(view);
+    if (view === 'workspace') { const t = rvActiveTab(); if (t && t.type === 'sketch') rvHideMainViews('sketch-view'); }
+    return r;
+  };
+  window.switchDesktopView = switchDesktopView;
+  var _rvskSidebar = renderSidebar;
+  renderSidebar = function (list) {
+    const r = _rvskSidebar((list || []).concat(rvSketches.filter(s => !(list || []).includes(s))));
+    document.querySelectorAll('#sidebar .sidebar-file[data-file$=".sketch"]').forEach(b => {
+      if (!b.querySelector('.rv-file-badge')) b.insertAdjacentHTML('beforeend', '<span class="rv-file-badge">SKETCH</span>');
+      const t = rvActiveTab(); b.classList.toggle('rv-canvas-active', !!(t && t.type === 'sketch' && t.file === b.dataset.file));
+    });
+    return r;
+  };
+  var _rvskOpen = openFile;
+  openFile = async function (path) {
+    if (/\.sketch$/i.test(path || '')) { rvOpenSketchFile(path); return; }
+    const t = rvActiveTab();
+    if (t && t.type === 'sketch' && /\.md$/i.test(path || '')) {
+      skFlush(); Object.assign(t, { type: 'workspace', file: path, title: baseName(path), icon: 'description' });
+      activateTab(t.id); return;
+    }
+    return _rvskOpen.apply(this, arguments);
+  };
+  window._openFile = openFile; window.openFile = openFile;
+  var _rvskSplit = rvSplitOpen;
+  rvSplitOpen = function (spec) {
+    if (spec && spec.path && /\.sketch$/i.test(spec.path)) { rvOpenSketchFile(spec.path); rvToast('Sketches open in the main area'); return; }
+    return _rvskSplit.apply(this, arguments);
+  };
+  var _rvskLoad = loadFiles;
+  loadFiles = async function () { await rvLoadSketches(); return _rvskLoad.apply(this, arguments); };
+  cmdCommands.push({ id: 'new-sketch', label: 'Create new sketch', icon: 'gesture', hotkey: '', action: rvNewSketch });
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[data-newtab-action="sketch"]'); if (!b) return;
+    e.stopImmediatePropagation(); e.preventDefault(); rvNewSketch();
+  }, true);
+  rvLoadSketches().then(() => renderSidebar(files));
+  window.rvSketchDebug = () => ({ path: rvsk.path, els: rvsk.els, tool: rvsk.tool, sel: [...rvsk.sel], view: rvsk.view });
+
+  // ================= GITHUB SYNC (the Sync view) =================
+  // Five steps over plain git: a repository on this computer, a GitHub repository to link,
+  // when to sync, the first sync, then status and history. Sign-in is whatever git on this
+  // computer already uses (an SSH key, or HTTPS credentials saved by GitHub CLI or Git
+  // Credential Manager); Rust Vault never asks for or stores a password or token.
+  var rvGit = { state: null, step: null, busy: false, log: '', timer: null, failing: false };
+  var RVG_STEPS = [
+    ['This computer', 'Git repository'], ['GitHub repository', 'Create or link'], ['Schedule', 'When to sync'],
+    ['First sync', 'Commit and push'], ['Live', 'Status and history'],
+  ];
+  function rvgDone(s) {
+    s = s || {};
+    return [!!s.repo, !!s.remote, !!s.repo && s.auto_minutes != null && rvGit.scheduleSeen, !!s.upstream, !!s.upstream];
+  }
+  function rvgCurrent(s) { const d = rvgDone(s); const i = d.findIndex(x => !x); return i < 0 ? 4 : i; }
+  async function rvGitLoad() {
+    try { rvGit.state = await rvJson('/api/git/state'); } catch (e) { rvGit.state = { error: e.message }; }
+    if (rvGit.state && rvGit.state.auto_minutes) rvGit.scheduleSeen = true;
+    rvGitTimerSet();
+    rvGitRender();
+    return rvGit.state;
+  }
+  function rvgEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function rvgPill(s) {
+    if (!s || s.error) return ['warn', 'Status unavailable'];
+    if (s.sandbox) return ['off', 'Sandbox (not synced)'];
+    if (!s.installed) return ['warn', 'git not installed'];
+    if (!s.repo) return ['off', 'Not set up'];
+    if (!s.remote) return ['off', 'Not connected'];
+    if (rvGit.failing) return ['warn', 'Last sync failed'];
+    if (!s.upstream) return ['warn', 'Not synced yet'];
+    if (s.changes || s.ahead) return ['warn', (s.changes || s.ahead) + ' change' + ((s.changes || s.ahead) === 1 ? '' : 's') + ' to sync'];
+    return ['ok', 'Connected'];
+  }
+  function rvGitRender() {
+    const root = $('rv-git'); if (!root) return;
+    const s = rvGit.state || {}, done = rvgDone(s), cur = rvgCurrent(s);
+    const step = rvGit.step == null ? cur : rvGit.step;
+    const [pk, pl] = rvgPill(s);
+    let html = '<div class="rvg-head"><div class="rvg-title"><span class="rvg-logo">' + (typeof RV_LOGO_SVG === 'string' ? RV_LOGO_SVG : '') + '</span><div><div class="rvg-crumb">Rust Vault <span>/</span> <b>GitHub sync</b></div>' +
+      '<div class="rvg-sub">Keep this vault in a GitHub repository: every change in its history, your notes on every device.</div></div></div>' +
+      '<div class="rvg-head-r"><span class="rvg-pill ' + pk + '"><i></i>' + pl + '</span>' +
+      (s.remote ? '<button type="button" class="rvg-btn primary" data-g="sync"' + (rvGit.busy ? ' disabled' : '') + '><span class="material-symbols-outlined">sync</span>' + (rvGit.busy ? 'Syncing…' : 'Sync now') + '</button>' : '') + '</div></div>';
+    html += '<div class="rvg-steps">' + RVG_STEPS.map(([t, d], i) => '<button type="button" class="rvg-step' + (i === step ? ' on' : '') + (done[i] ? ' done' : '') + '" data-step="' + i + '"><span class="rvg-num">' + (done[i] && i !== step ? '<span class="material-symbols-outlined">check</span>' : i + 1) + '</span><span><b>' + t + '</b><small>' + d + '</small></span></button>').join('') + '</div>';
+    html += '<div class="rvg-body"><section class="rvg-card">' + rvgPanel(step, s) + '</section>' +
+      '<aside class="rvg-card rvg-why"><h4>Why GitHub for Rust Vault?</h4><ul>' +
+      '<li>Full history: every sync is a commit you can look back at or restore.</li>' +
+      '<li>Read and edit your notes on github.com, or open the same repository on another computer.</li>' +
+      '<li>Plain Markdown files: no lock-in, nothing converted.</li>' +
+      '<li>Private repositories keep your notes to yourself.</li></ul>' +
+      '<h4>How sign-in works</h4><p>Rust Vault runs git on this computer and uses the GitHub sign-in git already has: an SSH key added to your GitHub account, or HTTPS credentials saved by <code>gh auth login</code> (GitHub CLI) or Git Credential Manager. It never asks for or stores a password or token.</p></aside></div>';
+    root.innerHTML = html;
+  }
+  function rvgPanel(step, s) {
+    const head = (n, t, d) => '<div class="rvg-kicker">Step ' + (n + 1) + ' · ' + RVG_STEPS[n][0] + '</div><h3>' + t + '</h3><p class="rvg-desc">' + d + '</p>';
+    if (s.error) return '<h3>Couldn\'t read the sync status</h3><p class="rvg-desc">' + rvgEsc(s.error) + '</p>';
+    if (s.sandbox) return '<h3>The sandbox isn\'t synced</h3><p class="rvg-desc">The sandbox is a throwaway vault that is deleted when you leave it. Switch back to your vault to set up GitHub sync.</p>';
+    const out = rvGit.log ? '<pre class="rvg-log' + (rvGit.logErr ? ' err' : '') + '">' + rvgEsc(rvGit.log) + '</pre>' : '';
+    if (step === 0) {
+      if (!s.installed) return head(0, 'Install git first', 'GitHub sync uses git, which isn\'t installed on this computer. On a Mac, open Terminal and run <code>xcode-select --install</code>, then come back here.');
+      if (s.repo) return head(0, 'This vault is a git repository', 'On branch <b>' + rvgEsc(s.branch) + '</b>. Commits are signed as <b>' + rvgEsc(s.user_name) + '</b> &lt;' + rvgEsc(s.user_email) + '&gt;.') + '<div class="rvg-actions"><button type="button" class="rvg-btn" data-step="1">Next: GitHub repository</button></div>' + out;
+      return head(0, 'Turn this vault into a git repository', 'Rust Vault creates the repository in your vault folder with a first commit. Deleted notes (.trash) and local snapshots stay out of it.') +
+        '<label class="rvg-field"><span>Name for commits</span><input id="rvg-name" type="text" autocomplete="name" value="' + rvgEsc(s.user_name) + '" placeholder="Your name"></label>' +
+        '<label class="rvg-field"><span>Email for commits</span><input id="rvg-email" type="email" autocomplete="email" value="' + rvgEsc(s.user_email) + '" placeholder="The email on your GitHub account"></label>' +
+        '<div class="rvg-actions"><button type="button" class="rvg-btn primary" data-g="setup"' + (rvGit.busy ? ' disabled' : '') + '>Create repository</button></div>' + out;
+    }
+    if (step === 1) {
+      if (!s.repo) return head(1, 'Set up this computer first', 'Step 1 makes the vault a git repository.') + '<div class="rvg-actions"><button type="button" class="rvg-btn" data-step="0">Go to step 1</button></div>';
+      if (s.remote && !rvGit.changingRemote) return head(1, 'Linked to a repository', '<code>' + rvgEsc(s.remote) + '</code>') +
+        '<div class="rvg-actions">' + (s.web ? '<a class="rvg-btn" href="' + rvgEsc(s.web) + '" target="_blank" rel="noopener"><span class="material-symbols-outlined">open_in_new</span>View on GitHub</a>' : '') +
+        '<button type="button" class="rvg-btn" data-g="change">Change</button><button type="button" class="rvg-btn danger" data-g="unlink">Unlink</button><button type="button" class="rvg-btn primary" data-step="2">Next: schedule</button></div>' + out;
+      return head(1, 'Link a GitHub repository', 'Create an empty repository on GitHub (no README, license or .gitignore; Private is a good choice for notes), then paste its address here. A repository that already holds this vault works too.') +
+        '<div class="rvg-actions"><a class="rvg-btn" href="https://github.com/new" target="_blank" rel="noopener"><span class="material-symbols-outlined">add</span>Create a repository on GitHub</a></div>' +
+        '<label class="rvg-field"><span>Repository address</span><input id="rvg-url" type="text" spellcheck="false" value="' + rvgEsc(rvGit.changingRemote ? s.remote : '') + '" placeholder="git@github.com:you/notes.git or https://github.com/you/notes.git"></label>' +
+        '<p class="rvg-hint">Use the SSH address if you have an SSH key on GitHub; otherwise the HTTPS one.</p>' +
+        '<div class="rvg-actions"><button type="button" class="rvg-btn primary" data-g="remote"' + (rvGit.busy ? ' disabled' : '') + '>Link repository</button>' + (rvGit.changingRemote ? '<button type="button" class="rvg-btn" data-g="cancel-change">Cancel</button>' : '') + '</div>' + out;
+    }
+    if (step === 2) {
+      const m = s.auto_minutes || 0;
+      return head(2, 'When to sync', 'Rust Vault commits your changes, takes any changes from GitHub, then pushes. It syncs while it\'s open; you can always press Sync now.') +
+        '<div class="rvg-choices">' + [[0, 'Only when I press Sync now'], [5, 'Every 5 minutes'], [15, 'Every 15 minutes'], [30, 'Every 30 minutes'], [60, 'Every hour']].map(([v, l]) =>
+          '<label class="rvg-choice' + (v === m ? ' on' : '') + '"><input type="radio" name="rvg-auto" value="' + v + '"' + (v === m ? ' checked' : '') + '><span>' + l + '</span></label>').join('') + '</div>' +
+        '<div class="rvg-actions"><button type="button" class="rvg-btn primary" data-g="schedule">Save and continue</button></div>';
+    }
+    if (step === 3) {
+      if (!s.remote) return head(3, 'Link a repository first', 'Step 2 links this vault to a GitHub repository.') + '<div class="rvg-actions"><button type="button" class="rvg-btn" data-step="1">Go to step 2</button></div>';
+      return head(3, s.upstream ? 'Synced' : 'Send your vault to GitHub', s.upstream ? 'This vault is on GitHub. Each sync commits your changes, takes changes from GitHub, then pushes.' : 'The first sync commits your notes and pushes them to <code>' + rvgEsc(s.remote) + '</code>.') +
+        '<div class="rvg-actions"><button type="button" class="rvg-btn primary" data-g="sync"' + (rvGit.busy ? ' disabled' : '') + '><span class="material-symbols-outlined">cloud_upload</span>' + (rvGit.busy ? 'Syncing…' : s.upstream ? 'Sync now' : 'Commit and push') + '</button>' + (s.upstream ? '<button type="button" class="rvg-btn" data-step="4">See status</button>' : '') + '</div>' + out + rvgAuthHint();
+    }
+    // step 4: live
+    if (!s.upstream) return head(4, 'Not on GitHub yet', 'Run the first sync to send your vault to GitHub.') + '<div class="rvg-actions"><button type="button" class="rvg-btn" data-step="3">Go to step 4</button></div>';
+    const facts = [['Branch', rvgEsc(s.branch) + ' → ' + rvgEsc(s.upstream)], ['Repository', s.web ? '<a href="' + rvgEsc(s.web) + '" target="_blank" rel="noopener">' + rvgEsc(s.web.replace('https://', '')) + '</a>' : '<code>' + rvgEsc(s.remote) + '</code>'],
+      ['Waiting to sync', (s.changes ? s.changes + ' changed file' + (s.changes === 1 ? '' : 's') : 'no changes') + (s.ahead ? ', ' + s.ahead + ' commit' + (s.ahead === 1 ? '' : 's') + ' to push' : '')],
+      ['Automatic sync', s.auto_minutes ? 'every ' + (s.auto_minutes === 60 ? 'hour' : s.auto_minutes + ' minutes') : 'off']];
+    return head(4, 'Your vault on GitHub', 'Changes made on github.com or another computer come in on the next sync.') +
+      '<dl class="rvg-facts">' + facts.map(([k, v]) => '<dt>' + k + '</dt><dd>' + v + '</dd>').join('') + '</dl>' +
+      '<div class="rvg-kicker">Recent commits</div><ul class="rvg-commits">' + (s.commits || []).map(c => '<li><code>' + rvgEsc(c.hash) + '</code><span>' + rvgEsc(c.message) + '</span><small>' + rvgEsc(c.when) + '</small></li>').join('') + '</ul>' +
+      '<div class="rvg-actions">' + (s.web ? '<a class="rvg-btn" href="' + rvgEsc(s.web) + '/commits" target="_blank" rel="noopener"><span class="material-symbols-outlined">history</span>All commits on GitHub</a>' : '') + '</div>' + out + rvgAuthHint();
+  }
+  function rvgAuthHint() {
+    if (!rvGit.logErr || !/permission denied|authentication|could not read username|publickey|403|terminal prompts disabled/i.test(rvGit.log)) return '';
+    return '<div class="rvg-help"><b>GitHub didn\'t accept the sign-in.</b> Set up git\'s access to GitHub once, then sync again: run <code>gh auth login</code> (GitHub CLI) and choose to authenticate git, or add an SSH key to your GitHub account and use the <code>git@github.com:</code> address.</div>';
+  }
+  async function rvgPost(url) {
+    rvGit.busy = true; rvGit.log = ''; rvGit.logErr = false; rvGitRender();
+    try { const r = await rvJson(url, { method: 'POST' }); rvGit.log = r.message || 'Done.'; rvGit.logErr = false; return true; }
+    catch (e) { rvGit.log = e.message; rvGit.logErr = true; return false; }
+    finally { rvGit.busy = false; await rvGitLoad(); if (typeof rvSyncRefresh === 'function') rvSyncRefresh(); }
+  }
+  async function rvGitSyncNow(quiet) {
+    if (rvGit.busy) return;
+    const ok = await rvgPost('/api/git/sync');
+    rvGit.failing = !ok;
+    if (!quiet || !ok) rvToast(ok ? 'Synced with GitHub' : 'Sync failed: ' + rvGit.log.split('\n')[0], !ok);
+    if (ok) { try { await loadFiles(); } catch (_) {} }
+    rvGitRender();
+    return ok;
+  }
+  function rvGitTimerSet() {
+    const m = rvGit.state && rvGit.state.remote && rvGit.state.upstream ? (rvGit.state.auto_minutes || 0) : 0;
+    if (rvGit.timerMins === m) return;
+    clearInterval(rvGit.timer); rvGit.timer = null; rvGit.timerMins = m;
+    if (m) rvGit.timer = setInterval(() => { if (!document.hidden) rvGitSyncNow(true); }, m * 60000);
+  }
+  document.addEventListener('click', async e => {
+    const root = $('rv-git'); if (!root || !root.contains(e.target)) return;
+    const st = e.target.closest('[data-step]'); if (st) { rvGit.step = +st.dataset.step; rvGit.log = ''; rvGitRender(); return; }
+    const b = e.target.closest('[data-g]'); if (!b || b.disabled) return;
+    const g = b.dataset.g, s = rvGit.state || {};
+    if (g === 'setup') { if (await rvgPost('/api/git/setup?name=' + encodeURIComponent($('rvg-name').value) + '&email=' + encodeURIComponent($('rvg-email').value))) { rvGit.step = 1; rvGitRender(); } }
+    else if (g === 'remote') { if (await rvgPost('/api/git/remote?url=' + encodeURIComponent($('rvg-url').value.trim()))) { rvGit.changingRemote = false; rvGit.step = 2; rvGitRender(); } }
+    else if (g === 'change') { rvGit.changingRemote = true; rvGitRender(); }
+    else if (g === 'cancel-change') { rvGit.changingRemote = false; rvGitRender(); }
+    else if (g === 'unlink') { if (await rvConfirm('Unlink ' + (s.web || s.remote) + '?', 'Your notes and their history stay on this computer and on GitHub; they just stop syncing.', 'Unlink')) await rvgPost('/api/git/unlink'); }
+    else if (g === 'schedule') {
+      const v = (root.querySelector('input[name="rvg-auto"]:checked') || {}).value || '0';
+      rvGit.scheduleSeen = true;
+      if (await rvgPost('/api/git/settings?auto_minutes=' + v)) { rvGit.step = s.upstream ? 4 : 3; rvGitRender(); }
+    }
+    else if (g === 'sync') { const ok = await rvGitSyncNow(false); if (ok && rvGit.step === 3) { rvGit.step = 4; rvGitRender(); } }
+  });
+  document.addEventListener('change', e => {
+    if (e.target && e.target.name === 'rvg-auto') document.querySelectorAll('#rv-git .rvg-choice').forEach(l => l.classList.toggle('on', l.querySelector('input').checked));
+  });
+  var _rvgSwitch = switchDesktopView;
+  switchDesktopView = function (view) {
+    const r = _rvgSwitch(view);
+    if (view === 'sync') { rvGit.step = null; rvGit.log = ''; rvGitLoad(); }
+    return r;
+  };
+  window.switchDesktopView = switchDesktopView;
+  cmdCommands.push({ id: 'git-sync-now', label: 'Sync with GitHub now', icon: 'cloud_sync', hotkey: '', action: () => rvGitSyncNow(false) });
+  cmdCommands.push({ id: 'git-sync-open', label: 'Open GitHub sync', icon: 'sync', hotkey: '', action: () => switchDesktopView('sync') });
+  rvGitLoad();
 
   // ========== INIT ==========
   renderTabs();

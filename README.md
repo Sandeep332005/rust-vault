@@ -125,11 +125,12 @@ or open `/help` for the built-in guide (works offline).
 | 🕸️ **Graph view** | force-directed graph of the whole vault, filters, clusters, an inspector, a graph tab in the side pane |
 | 🗃️ **Bases** | table, cards, list and **map** views over note properties, with filters, sorting, grouping, formulas and summaries |
 | 🧩 **Canvas** | an infinite board of text, note, file and link cards joined by arrows |
+| ✏️ **Sketchpad** | hand-drawn diagrams: boxes, diamonds, ellipses, arrows, pen and text, saved as `.sketch` files, exported to SVG for embedding |
 | 🗂️ **Tabs & panes** | drag tabs between panes, split right or down, stacked tabs, a permanent right pane |
 | 🔍 **Search & navigation** | full-text search (tantivy), Go to file <kbd>⌘O</kbd>, command palette <kbd>⌘P</kbd>, bookmarks |
 | 🏷️ **Properties & tags** | YAML front matter edited in place, only the changed key is rewritten |
 | 🗓️ **Daily notes & templates** | one click for today's note, templates with `{{title}}` and `{{date}}` |
-| 🔄 **Sync** | git-based: snapshots, push and pull to a remote *you* choose |
+| 🔄 **GitHub sync** | a five-step guide links the vault to your own GitHub repository, then commit, pull and push on a schedule or with one button |
 | 🎨 **Two looks** | *Crimson* (the default) and *Classic*, light and dark, bundled fonts, accent colour |
 | 🧪 **Sandbox vault** | throwaway example notes for trying anything safely |
 
@@ -169,8 +170,8 @@ tests/          test runner, demo vault fixtures, browser suites
 
 - **Rust** for the engine: parsing, indexing, graph, search, file operations.
 - **No framework** in the page: plain JavaScript, so it's fast to load and easy to read.
-- **Tested like a user would use it:** 228 browser checks drive the real page against a real server
-  (tabs, drag and drop, menus, bases, maps, graph, vaults, sandbox) on a fresh copy of a demo vault.
+- **Tested like a user would use it:** over 250 browser checks drive the real page against a real server
+  (tabs, drag and drop, menus, bases, maps, graph, sketches, GitHub sync, vaults, sandbox) on a fresh copy of a demo vault.
 
 ```sh
 tests/run.sh          # Rust + editor + browser suites

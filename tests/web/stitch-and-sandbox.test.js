@@ -63,7 +63,7 @@ setTimeout(async () => {
     ok('status bar: Local vault ready', q('#rv-st-ready-text').textContent === 'Local vault ready');
     ok('sync button warns when sync is not set up', q('#rv-sync-btn').classList.contains('warn') && q('#rv-sync-btn').title === 'Sync: not set up', q('#rv-sync-btn').title);
     click(q('#rv-sync-btn')); await sleep(300);
-    ok('sync popover', /Sync: not set up/.test(menuItems().join('|')) && menuItems().some(t => /Open Sync/.test(t)) && menuItems().some(t => /Settings/.test(t)), menuItems().join(' | '));
+    ok('sync popover', /Sync: not set up/.test(menuItems().join('|')) && menuItems().some(t => /Open GitHub sync/.test(t)) && menuItems().some(t => /Settings/.test(t)), menuItems().join(' | '));
     d.body.dispatchEvent(new w.MouseEvent('mousedown', { bubbles: true }));
     // theme toggle
     const wasDark = root.classList.contains('dark');
