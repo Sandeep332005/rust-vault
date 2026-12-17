@@ -1,0 +1,16 @@
+import { _test } from '../src/live.js';
+import { EditorState } from '@codemirror/state';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { ensureSyntaxTree } from '@codemirror/language';
+let fail = 0; const ok = (n, c) => { console.log((c ? 'ok   ' : 'FAIL ') + n); if (!c) fail++; };
+const doc = 'Intro\n\n```base\nviews:\n  - type: table\n    name: T\n```\n\nAfter\n\n```js\nx()\n```\n';
+const mk = (sel, opts) => { const st = EditorState.create({ doc, selection: { anchor: sel }, extensions: [markdown({ base: markdownLanguage })] }); ensureSyntaxTree(st, st.doc.length, 5000); return _test.buildDecorations(st, opts); };
+const widgets = set => { const out = []; const it = set.iter(); while (it.value) { if (it.value.spec.widget && it.value.spec.widget.constructor.name === 'CodeBlockWidget') out.push(it.value.spec.widget); it.next(); } return out; };
+const opts = { renderCodeBlock() {}, codeBlockLangs: ['base'] };
+let w = widgets(mk(0, opts));
+ok('base block becomes a widget when cursor is outside', w.length === 1 && w[0].lang === 'base');
+ok('widget gets the YAML between the fences', w.length && w[0].code === 'views:\n  - type: table\n    name: T\n');
+ok('js block untouched', w.length === 1);
+ok('cursor inside shows the source', widgets(mk(doc.indexOf('views'), opts)).length === 0);
+ok('no host renderer: no widget', widgets(mk(0, {})).length === 0);
+console.log(fail ? fail + ' FAILED' : 'all passed'); process.exit(fail ? 1 : 0);

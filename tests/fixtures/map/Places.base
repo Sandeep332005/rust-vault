@@ -1,0 +1,11 @@
+filters:
+  and:
+    - file.inFolder("places")
+views:
+  - type: map
+    name: Map
+    markerColor: pin
+    order: [file.name, pin]
+  - type: table
+    name: Table
+    order: [file.name, coordinates]

@@ -1,0 +1,9 @@
+Fonts bundled with Rust Vault (assets/fonts/*.woff2), Latin subsets from Google Fonts:
+  Space Grotesk  - Copyright 2020 The Space Grotesk Project Authors
+  Newsreader     - Copyright 2020 The Newsreader Project Authors
+  Space Mono     - Copyright 2016 Google Inc. / Colophon Foundry
+All three are licensed under the SIL Open Font License, Version 1.1:
+https://openfontlicense.org
+
+  Material Symbols Outlined (icon font, material-symbols-outlined.woff2) - Copyright Google LLC,
+  licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0

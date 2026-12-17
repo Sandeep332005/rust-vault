@@ -1,0 +1,3 @@
+# Trip
+
+![[Places.base]]

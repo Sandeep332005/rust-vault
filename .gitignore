@@ -1,0 +1,8 @@
+/target
+editor/node_modules/
+editor/test/out.mjs
+editor/test/.out.mjs
+.DS_Store
+.claude/
+# old screenshots from earlier versions of the interface
+/*.png

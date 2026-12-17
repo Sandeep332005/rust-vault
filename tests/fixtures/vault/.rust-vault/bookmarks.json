@@ -1,0 +1,9 @@
+{
+  "items": [
+    {"type": "file", "ctime": 1734300000, "path": "Welcome.md"},
+    {"type": "group", "ctime": 1734300001, "title": "Projects", "items": [
+      {"type": "file", "ctime": 1734300002, "path": "projects/Rust Vault.md"}
+    ]},
+    {"type": "search", "ctime": 1734300003, "query": "tag:#todo"}
+  ]
+}

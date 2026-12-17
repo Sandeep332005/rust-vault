@@ -1,0 +1,10 @@
+filters:
+  and:
+    - file.hasProperty("pages")
+views:
+  - type: table
+    name: Books
+    order: [file.name, pages, done, finished]
+    limit: 2
+    summaries:
+      pages: Sum

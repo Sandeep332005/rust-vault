@@ -1,0 +1,132 @@
+<div align="center">
+
+<img src="assets/logo.svg" width="112" alt="Rust Vault logo: a faceted crimson hexagon around a cube">
+
+# Rust Vault
+
+**Your notes are plain Markdown files in a folder you own.**<br>
+Rust Vault gives that folder a fast, beautiful workspace: links, graph, bases, canvas and maps, in one Rust binary.
+
+[![tests](https://img.shields.io/github/actions/workflow/status/Sandeep332005/rust-vault/ci.yml?branch=main&style=flat-square&label=tests&logo=githubactions&logoColor=white)](https://github.com/Sandeep332005/rust-vault/actions/workflows/ci.yml)
+[![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-7B0015?style=flat-square&logo=rust&logoColor=white)](https://doc.rust-lang.org/edition-guide/rust-2024/)
+[![single binary](https://img.shields.io/badge/one_binary-13_MB-7B0015?style=flat-square&logo=files&logoColor=white)](#install-in-a-minute)
+[![no account](https://img.shields.io/badge/account-not_needed-2F6B3B?style=flat-square&logo=shield&logoColor=white)](#why-rust-vault)
+[![checks](https://img.shields.io/badge/checks-45_Rust_%C2%B7_228_browser-555?style=flat-square&logo=checkmarx&logoColor=white)](tests/README.md)
+[![stars](https://img.shields.io/github/stars/Sandeep332005/rust-vault?style=flat-square&logo=github&color=7B0015)](https://github.com/Sandeep332005/rust-vault/stargazers)
+
+[Install](#install-in-a-minute) · [Your first five minutes](#your-first-five-minutes) · [Features](#everything-in-the-box) · [CLI](#a-cli-for-your-notes) · [How it's built](#how-its-built)
+
+</div>
+
+---
+
+## Why Rust Vault
+
+You've probably lost notes before: to an app that shut down, a format you couldn't export, a sync
+service that wanted a subscription. Rust Vault is built so that can't happen to you.
+
+- **Your files stay yours.** Every note is a `.md` file in a normal folder. Close Rust Vault forever and
+  nothing is lost: any editor can open them.
+- **Nothing to sign up for.** No account and no cloud service: your notes are never uploaded anywhere
+  unless you set up git sync to a remote of your own.
+- **One file to install.** A single 13 MB executable. No runtime, no Electron, no installer.
+- **Bring the vault you already have.** Point it at an existing Markdown vault; its settings folder is
+  imported on first open and the original is left untouched.
+- **Try it with zero risk.** The built-in **sandbox vault** is a throwaway set of example notes, created
+  fresh and deleted when you leave. Break anything you like.
+
+## Install in a minute
+
+```sh
+git clone https://github.com/Sandeep332005/rust-vault
+cd rust-vault
+cargo build --release            # the editor bundle is prebuilt in assets/
+./target/release/rust-vault --vault ~/Notes web
+```
+
+Open **http://localhost:3000**. That's it.
+
+> **No vault yet?** `mkdir ~/Notes && rust-vault --vault ~/Notes init` creates one, or open the vault menu and pick
+> **Rust Vault Sandbox** to explore with example notes.
+
+## Your first five minutes
+
+1. **Open the sandbox.** Click the vault name at the bottom of the left sidebar → **Rust Vault Sandbox**.
+   You get a few starter notes; nothing touches your real files.
+2. **Write.** Open *Start here*. Type `**bold**`, `- [ ] a task` or `> [!tip] Callout`: Live Preview
+   formats it as you type and shows the Markdown only around your cursor.
+3. **Link.** Type `[[` and pick a note. Click a link to a note that doesn't exist yet and it's created.
+   The right sidebar now shows that note's **backlinks**.
+4. **See the shape of your thinking.** Press <kbd>⌘G</kbd> for the **graph**: every note, every link.
+   Click a node to inspect it, then **Open** to jump there.
+5. **Turn notes into a database.** **New base** shows notes as a table, cards, list or map, filtered by
+   their properties. Edit a cell and the note's front matter changes.
+6. **Leave.** Exit the sandbox from the banner. It's deleted, and you're back in your own vault exactly
+   where you left it.
+
+Press <kbd>⌘P</kbd> at any time for every command, or open `/help` for the built-in guide (works offline).
+
+## Everything in the box
+
+| | |
+| --- | --- |
+| ✍️ **Live Preview editor** | CodeMirror 6, formatting as you type, tables, images, callouts, code blocks, embeds, slash commands |
+| 🔗 **Links & backlinks** | `[[wikilinks]]` with aliases, headings and blocks; renames rewrite every link in the vault |
+| 🕸️ **Graph view** | force-directed graph of the whole vault, filters, clusters, an inspector, a graph tab in the side pane |
+| 🗃️ **Bases** | table, cards, list and **map** views over note properties, with filters, sorting, grouping, formulas and summaries |
+| 🧩 **Canvas** | an infinite board of text, note, file and link cards joined by arrows |
+| 🗂️ **Tabs & panes** | drag tabs between panes, split right or down, stacked tabs, a permanent right pane |
+| 🔍 **Search & navigation** | full-text search (tantivy), Go to file <kbd>⌘O</kbd>, command palette <kbd>⌘P</kbd>, bookmarks |
+| 🏷️ **Properties & tags** | YAML front matter edited in place, only the changed key is rewritten |
+| 🗓️ **Daily notes & templates** | one click for today's note, templates with `{{title}}` and `{{date}}` |
+| 🔄 **Sync** | git-based: snapshots, push and pull to a remote *you* choose |
+| 🎨 **Two looks** | *Crimson* (the default) and *Classic*, light and dark, bundled fonts, accent colour |
+| 🧪 **Sandbox vault** | throwaway example notes for trying anything safely |
+
+## A CLI for your notes
+
+The same engine works from the terminal, so you can script it:
+
+```sh
+rust-vault --vault ~/Notes stats              # notes, words, links, tags, orphans
+rust-vault --vault ~/Notes backlinks Ideas.md # who links here?
+rust-vault --vault ~/Notes orphans            # notes nothing links to
+rust-vault --vault ~/Notes rename Old.md New.md   # rename and rewrite every link
+rust-vault --vault ~/Notes publish            # a static site with sitemap, 404 and robots.txt
+rust-vault --vault ~/Notes sync full          # git snapshot + pull + push
+```
+
+`rust-vault --help` lists all 31 commands.
+
+## How it's built
+
+```
+src/
+  vault.rs      files, indexing, rename/move with link rewriting
+  links.rs      wikilink and Markdown link resolution
+  metadata.rs   front matter, headings, tags, blocks
+  graph.rs      the link graph (petgraph)
+  search.rs     full-text index (tantivy)
+  canvas.rs     .canvas files
+  sync.rs       git sync
+  web.rs        the web UI: a small HTTP server and the whole page
+editor/         the Live Preview editor and map view (CodeMirror 6, Leaflet), bundled by esbuild
+tests/          test runner, demo vault fixtures, browser suites
+```
+
+- **Rust** for the engine: parsing, indexing, graph, search, file operations.
+- **No framework** in the page: plain JavaScript, so it's fast to load and easy to read.
+- **Tested like a user would use it:** 228 browser checks drive the real page against a real server
+  (tabs, drag and drop, menus, bases, maps, graph, vaults, sandbox) on a fresh copy of a demo vault.
+
+```sh
+tests/run.sh          # Rust + editor + browser suites
+```
+
+Details in [tests/README.md](tests/README.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Run `tests/run.sh` before opening a PR; CI runs the same script.
+
+<div align="center"><sub>Built in Rust · your notes, your folder, your rules</sub></div>
