@@ -6,3 +6,4 @@ editor/test/.out.mjs
 .claude/
 # old screenshots from earlier versions of the interface
 /*.png
+/dist
