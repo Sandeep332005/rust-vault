@@ -68,8 +68,7 @@ impl Vault {
             .filter(|e| {
                 let path = e.path();
                 let ext_ok = path.extension().is_some_and(|ext| ext == "md" || ext == "canvas");
-                let not_hidden = !path.starts_with(self.root.join(crate::config::CONFIG_DIR)) && !path.starts_with(self.root.join(crate::config::LEGACY_CONFIG_DIR))
-                    && !path.starts_with(self.root.join(".trash"));
+                let not_hidden = !is_hidden_path(path.strip_prefix(&self.root).unwrap_or(path));
 
                 if !ext_ok || !not_hidden { return false; }
 
@@ -274,8 +273,7 @@ impl Vault {
 
     fn is_vault_file(rel: &Path) -> bool {
         let ext_ok = rel.extension().is_some_and(|e| e == "md" || e == "canvas");
-        let not_hidden = !rel.starts_with(crate::config::CONFIG_DIR) && !rel.starts_with(crate::config::LEGACY_CONFIG_DIR) && !rel.starts_with(".trash");
-        ext_ok && not_hidden
+        ext_ok && !is_hidden_path(rel)
     }
 
     /// Conflict resolution: append " N" to stem until unique.
@@ -368,8 +366,7 @@ impl Vault {
             .filter(|e| e.file_type().is_file())
         {
             let path = entry.path();
-            if path.starts_with(self.root.join(crate::config::CONFIG_DIR)) || path.starts_with(self.root.join(crate::config::LEGACY_CONFIG_DIR))
-                || path.starts_with(self.root.join(".trash")) {
+            if is_hidden_path(path.strip_prefix(&self.root).unwrap_or(path)) {
                 continue;
             }
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -408,4 +405,25 @@ fn import_legacy_config(from: &Path, to: &Path) -> Result<()> {
     }
     std::fs::create_dir_all(to)?;
     Ok(())
+}
+
+/// True for anything inside a dot-folder of the vault (or a dot-file): settings (.rust-vault,
+/// .obsidian), .trash, .vault-history snapshots, .git and the like are never notes.
+pub fn is_hidden_path(rel: &Path) -> bool {
+    rel.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.')))
+}
+
+#[cfg(test)]
+mod hidden_path_tests {
+    use super::is_hidden_path;
+    use std::path::Path;
+    #[test]
+    fn dot_folders_and_files_are_hidden() {
+        for p in [".rust-vault/app.json", ".obsidian/x.md", ".trash/a.md", ".vault-history/Ideas.md/1.md", "notes/.git/HEAD", ".hidden.md"] {
+            assert!(is_hidden_path(Path::new(p)), "{p}");
+        }
+        for p in ["Ideas.md", "daily/2024-12-16.md", "projects/Rust Vault.md", "a.b/c.md"] {
+            assert!(!is_hidden_path(Path::new(p)), "{p}");
+        }
+    }
 }

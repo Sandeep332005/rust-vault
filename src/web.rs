@@ -1214,7 +1214,9 @@ window.RV_BUILD = '__RV_BUILD__';
       d.textContent = 'rust-vault error: ' + msg + ' (details in the browser console)';
     } catch (_) {}
   }
-  window.addEventListener('error', function (e) { if (e.message) show(e.message + (e.lineno ? ' (line ' + e.lineno + ')' : '')); });
+  // "ResizeObserver loop ..." is a browser notice that layout settled a frame later (embeds and
+  // images resizing do this); it is not an error in the page, so it gets no toast.
+  window.addEventListener('error', function (e) { if (e.message && !/ResizeObserver loop/.test(e.message)) show(e.message + (e.lineno ? ' (line ' + e.lineno + ')' : '')); });
   // Only code bugs, not failed API requests (those already show their own messages).
   window.addEventListener('unhandledrejection', function (e) { var r = e.reason; if (r instanceof TypeError || r instanceof ReferenceError || r instanceof SyntaxError) show(r.message); });
   window.rvReportError = show;
@@ -1705,6 +1707,10 @@ globalThis.tailwind.config = {
 .cm-rv .cm-rv-bullet{display:inline-block;width:1.1em;color:var(--rv-muted);text-align:center}
 .cm-rv .cm-rv-listmark{color:var(--rv-muted)}
 .cm-rv .cm-rv-task{width:1em;height:1em;margin:0 .45em 0 0;vertical-align:-.12em;accent-color:var(--rv-accent);cursor:pointer}
+/* The Tailwind forms plugin draws checkboxes itself: the ticked fill is the text colour (blue by
+   default) and accent-color is ignored. Give every checkbox in the app the accent instead. */
+.rv-classic input[type=checkbox],#rv-app input[type=checkbox]{color:var(--rv-accent);--tw-ring-color:var(--rv-accent);border-color:var(--rv-faint);border-radius:3px}
+.rv-classic input[type=checkbox]:checked,#rv-app input[type=checkbox]:checked{border-color:transparent}
 .cm-rv .cm-rv-done{color:var(--rv-faint);text-decoration:line-through}
 .cm-rv .cm-rv-hr{display:inline-block;width:100%;height:1px;background:var(--rv-line);vertical-align:middle}
 .cm-rv .cm-rv-fm{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85em;color:var(--rv-muted)}
@@ -2013,7 +2019,8 @@ html.rv-st .rv-st-foot-left{display:flex;align-items:center;gap:12px;font-family
 .rv-sync-btn:hover{background:var(--rv-hover,rgba(0,0,0,.06))}
 .rv-sync-btn .material-symbols-outlined{font-size:14px}
 /* Sandbox banner */
-.rv-sandbox-banner{position:fixed;top:48px;right:16px;z-index:70;display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:8px;border:1px solid var(--st-line,#E1BFBD);background:var(--st-lowest,#fff);color:var(--st-text,#1B1B1C);box-shadow:0 10px 25px -5px rgba(0,0,0,.15);font-size:12px;font-weight:500;font-family:var(--rv-f-ui)}
+/* bottom right, above the status bar: clear of the tab bars and sidebar toolbars */
+.rv-sandbox-banner{position:fixed;bottom:40px;right:16px;max-width:calc(100vw - 32px);z-index:70;display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:8px;border:1px solid var(--st-line,#E1BFBD);background:var(--st-lowest,#fff);color:var(--st-text,#1B1B1C);box-shadow:0 10px 25px -5px rgba(0,0,0,.15);font-size:12px;font-weight:500;font-family:var(--rv-f-ui)}
 .dark .rv-sandbox-banner{background:#2A2A2A;border-color:#594140;color:#E4E2E2}
 .rv-sb-exit{font-weight:600;color:var(--st-primary,#7B0015)}
 .dark .rv-sb-exit{color:#FFB3B1}
@@ -4930,7 +4937,8 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
   }
 
   // ========== TAB SYSTEM ==========
-  var tabs = [{ id: 'tab-1', type: 'workspace', title: 'Welcome', icon: 'description', file: null }];
+  // Starts as an empty tab: a note opened later (or restored) takes it over.
+  var tabs = [{ id: 'tab-1', type: 'new', title: 'New tab', icon: 'add', file: null }];
   var activeTabId = 'tab-1';
   var tabCounter = 1;
 

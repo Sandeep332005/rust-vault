@@ -31,7 +31,7 @@ check('plain quote still a quote', L.some(d => d.cls === 'cm-rv-quote' && d.from
 const em = L.filter(d => d.w && d.w.constructor.name.includes('Embed'));
 check('whole-line note embed -> block widget', em.some(d => d.w.target === 'Ideas' && !d.w.section && d.block && doc.slice(d.from, d.to) === '![[Ideas]]'));
 check('section embed keeps heading', em.some(d => d.w.section === 'Plans'));
-check('inline embed not a block', !em.some(d => d.from > at('Inline') && d.from < at(' here')));
+check('inline embed: source kept, note rendered below its line', !em.some(d => d.from > at('Inline') && d.from < at(' here')) && L.some(d => d.cls === 'cm-rv-embed' && d.from > at('Inline') && d.from < at(' here')) && em.some(d => d.block && d.from === d.to && d.from === doc.indexOf('\n', at('Inline'))));
 check('pdf embed', em.some(d => d.w.target === 'doc.pdf'));
 L = decos(at('First line') + 3);
 check('cursor in callout shows source with callout colour', !L.some(d => d.w && d.w.constructor.name.includes('Callout')) && L.filter(d => d.cls && d.cls.includes('cm-rv-callout-orange')).length === 4);

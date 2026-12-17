@@ -30,7 +30,7 @@ export JSDOM_PATH
 # cargo from PATH, or from rustup when only rustup is on PATH
 command -v cargo >/dev/null || { command -v rustup >/dev/null && PATH="$(dirname "$(rustup which cargo)"):$PATH"; }
 echo "Building…"
-( cd "$ROOT" && npm --prefix editor run build --silent >/dev/null 2>&1 && cargo build --release --quiet ) || { red "build failed"; echo; exit 1; }
+( cd "$ROOT" && npm --prefix editor run build --silent && cargo build --release --quiet ) >"$TMP/build.log" 2>&1 || { cat "$TMP/build.log"; red "build failed"; echo; exit 1; }
 BIN="$ROOT/target/release/rust-vault"
 if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then echo "Port $PORT is in use: set RV_TEST_PORT" >&2; exit 2; fi
 

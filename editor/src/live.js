@@ -498,10 +498,11 @@ function buildDecorations(state, opts) {
           if (!touches(from, to)) add(from, to, Decoration.replace({ widget }));
           else { add(from, to, mark('cm-rv-embed')); out.push(Decoration.widget({ widget, side: 1 }).range(to)); }
         } else {
-          // A whole-line embed renders the note (or PDF / audio / video) below or in place of its source.
+          // A whole-line embed renders the note (or PDF / audio / video) in place of its source. One that
+          // shares its line (in a list item, or mid-sentence) keeps its source and renders below the line.
           const whole = s.trim() === m[0];
           const widget = new EmbedWidget(target, (m[3] || '').slice(1), opts);
-          if (!whole) add(from, to, mark('cm-rv-embed'));
+          if (!whole) { add(from, to, mark('cm-rv-embed')); out.push(Decoration.widget({ widget, block: true, side: 1 }).range(l.to)); }
           else if (!touches(l.from, l.to)) add(l.from, l.to, Decoration.replace({ widget, block: true }));
           else { add(from, to, mark('cm-rv-embed')); out.push(Decoration.widget({ widget, block: true, side: 1 }).range(l.to)); }
         }
