@@ -133,9 +133,13 @@ public class MainActivity extends Activity {
         goBack();
     }
 
+    /** Back goes to the previous note first, then to the previous page (such as Help), then leaves. */
     private void goBack() {
-        if (web.canGoBack()) web.goBack();
-        else finish();
+        web.evaluateJavascript("window.rvAndroidBack ? rvAndroidBack() : false", went -> {
+            if ("true".equals(went)) return;
+            if (web.canGoBack()) web.goBack();
+            else finish();
+        });
     }
 
     @Override

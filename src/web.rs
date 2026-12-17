@@ -3507,7 +3507,11 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     html = html.replace(/\[ \]/g, '<input type="checkbox" disabled class="rounded-sm border-light-outline text-light-primary-container mr-2">');
     html = html.replace(/\[x\]/g, '<input type="checkbox" checked disabled class="rounded-sm border-light-outline text-light-primary-container mr-2">');
 
-    html = html.replace(/<blockquote>\s*<p>\s*\[!(\w+)\]\s*(.*?)<\/p>([\s\S]*?)<\/blockquote>/gi, function(m,type,title,body){
+    // A callout's title runs to the end of its first line; the body may follow on the next line of the same paragraph.
+    html = html.replace(/<blockquote>\s*<p>\s*\[!(\w+)\][+-]?[ \t]*([^\n<]*)([\s\S]*?)<\/blockquote>/gi, function(m,type,title,body){
+      body = body.replace(/^\s*(?:<br\s*\/?>)?\s*/, '');
+      body = /^<\/p>/.test(body) ? body.slice(4) : '<p>' + body;
+      title = title.trim();
       return '<div class="callout"><div class="callout-title"><span class="material-symbols-outlined text-[16px]" style="font-variation-settings:\'FILL\' 1">diamond</span>'+esc(title||type)+'</div>'+body+'</div>';
     });
 
@@ -5705,6 +5709,8 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
   window._openFile = openFile;
   window.openFile = openFile;
   function goBack() { const p = navBack.pop(); if (!p) return; if (currentFile) navFwd.push(currentFile); navSuppress = true; openFile(p); }
+  // The Android app's Back button asks here first: true means a previous note was opened.
+  window.rvAndroidBack = function () { if (!navBack.length) return false; goBack(); return true; };
   function goForward() { const p = navFwd.pop(); if (!p) return; if (currentFile) navBack.push(currentFile); navSuppress = true; openFile(p); }
 
   // ---------- File operations ----------
@@ -7635,8 +7641,14 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
   updatePreview = async function () {
     const r = await _rvLinkPreview.apply(this, arguments);
     const pv = $('preview-content'); if (pv) rvLinkify(pv);
+    const mp = $('m-preview'); if (mp) rvLinkify(mp);
     return r;
   };
+  if ($('m-preview')) $('m-preview').addEventListener('click', e => {
+    const a = e.target.closest('a.rv-ilink'); if (!a) return;
+    e.preventDefault(); e.stopPropagation();
+    rvFollowLink(a, false);
+  }, true);
   if ($('preview-content')) $('preview-content').addEventListener('click', e => {
     const a = e.target.closest('a.rv-ilink'); if (!a) return;
     e.preventDefault(); e.stopPropagation();
@@ -8409,7 +8421,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
   }
   // Reading view: fill the placeholders after each render.
   var _rvEmbPrev = updatePreview;
-  updatePreview = async function () { const r = await _rvEmbPrev.apply(this, arguments); const pv = $('preview-content'); if (pv) rvFillEmbeds(pv, 0); return r; };
+  updatePreview = async function () { const r = await _rvEmbPrev.apply(this, arguments); const pv = $('preview-content'); if (pv) rvFillEmbeds(pv, 0); const mp = $('m-preview'); if (mp) rvFillEmbeds(mp, 0); return r; };
   // Saved notes change what embeds show.
   var _rvEmbSave = saveFile;
   saveFile = async function () { const r = await _rvEmbSave.apply(this, arguments); rvEmbedCache.delete(currentFile); return r; };

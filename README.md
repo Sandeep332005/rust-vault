@@ -66,6 +66,10 @@ service that wanted a subscription. Rust Vault is built so that can't happen to 
 Rust Vault to Applications, and right-click → **Open** the first time (the app is signed ad hoc, not notarized).
 It asks for a folder to use as your vault.
 
+**Android** (8.0 or later, 64-bit): download the `.apk` from [Releases](https://github.com/Sandeep332005/rust-vault/releases/latest)
+and open it on your phone, allowing installs from that app when asked. Notes live in
+`Android/data/io.github.sandeep332005.rustvault/files/Vault`, which you can reach over USB.
+
 **From source** (macOS, Linux, Windows):
 
 ```sh
@@ -157,6 +161,7 @@ src/
   sync.rs       git sync
   web.rs        the web UI: a small HTTP server and the whole page
 apps/macos/     the native Mac app (Swift + WebKit) and its build script
+apps/android/   the Android app (Java + WebView, engine built with the NDK)
 site/          the website (GitHub Pages)
 editor/         the Live Preview editor and map view (CodeMirror 6, Leaflet), bundled by esbuild
 tests/          test runner, demo vault fixtures, browser suites
