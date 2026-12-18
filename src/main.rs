@@ -181,6 +181,9 @@ enum Commands {
         /// Port
         #[arg(short, long, default_value = "3000")]
         port: u16,
+        /// Open the page in the default browser once the server is ready
+        #[arg(long)]
+        open: bool,
     },
 
     /// Plugin management
@@ -868,8 +871,8 @@ fn main() -> anyhow::Result<()> {
             }
         }
 
-        Commands::Web { port } => {
-            rust_vault::web::start_server(vault_path, port)?;
+        Commands::Web { port, open } => {
+            rust_vault::web::start_server_opts(vault_path, port, open)?;
         }
 
         Commands::Plugin { action } => {

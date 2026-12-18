@@ -8,9 +8,25 @@ use crate::graph::VaultGraph;
 use crate::vault::Vault;
 
 /// Where the Help dialog's Community "Join" button goes.
-const COMMUNITY_URL: &str = "https://github.com/Sandeep332005/rust-vault/discussions";
+const COMMUNITY_URL: &str = "https://discord.gg/bFVsPfkTH9";
 
-pub fn start_server(mut vault_root: PathBuf, port: u16) -> crate::error::Result<()> {
+pub fn start_server(vault_root: PathBuf, port: u16) -> crate::error::Result<()> {
+    start_server_opts(vault_root, port, false)
+}
+
+/// Opens `url` in the default browser. Errors are ignored: the address is also printed.
+fn open_in_browser(url: &str) {
+    let _ = if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else if cfg!(target_os = "windows") {
+        std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+}
+
+/// Like `start_server`; with `open`, the default browser opens the page once the server is listening.
+pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crate::error::Result<()> {
     let vault = Arc::new(Mutex::new(Vault::open(vault_root.clone())?));
     // The vault the server was started with, and a throwaway sandbox vault of starter notes
     // that is recreated each time it is opened and deleted when the user leaves it.
@@ -24,6 +40,7 @@ pub fn start_server(mut vault_root: PathBuf, port: u16) -> crate::error::Result<
 
     eprintln!("rust-vault web UI: http://localhost:{port}");
     eprintln!("Press Ctrl+C to stop.");
+    if open { open_in_browser(&format!("http://localhost:{port}/")); }
 
     for stream in listener.incoming() {
         let mut stream = match stream { Ok(s) => s, Err(_) => continue };

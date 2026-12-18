@@ -4,3 +4,6 @@ assets/rv-map.js linguist-generated=true
 # Pages written by `rust-vault publish` into the test vault
 tests/fixtures/vault/_publish/** linguist-generated=true
 tests/fixtures/vault/_site/** linguist-generated=true
+
+# Windows batch files need CRLF line endings
+*.cmd text eol=crlf

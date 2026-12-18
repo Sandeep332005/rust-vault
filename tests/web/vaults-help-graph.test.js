@@ -66,7 +66,7 @@ setTimeout(async () => {
   ok('/help serves the guide with the logo', /<title>Rust Vault Help<\/title>/.test(help) && /class="rv-logo"/.test(help) && /id="keys"/.test(help) && !/__LOGO__/.test(help));
   ok('GitHub and Community buttons are enabled with the Cargo.toml links', !q('#rv-help-github').disabled && /^https:\/\/github\.com\//.test(q('#rv-help-github').title) && !q('#rv-help-community').disabled);
   click(q('#rv-help-github')); click(q('#rv-help-community')); await sleep(50);
-  ok('…and open the repository and its discussions', w.__opened.some(u => /github\.com\/[^/]+\/rust-vault$/.test(u)) && w.__opened.some(u => /\/discussions$/.test(u)), w.__opened.join(' '));
+  ok('…and open the repository and the Discord server', w.__opened.some(u => /github\.com\/[^/]+\/rust-vault$/.test(u)) && w.__opened.some(u => /^https:\/\/discord\.gg\/\w+$/.test(u)), w.__opened.join(' '));
   // open a folder as a vault
   click(q('#vault-switcher-btn')); await sleep(150);
   click(qa('#rv-vh-menu .rv-menu-item').find(b => /Manage vaults/.test(b.textContent))); await sleep(150);

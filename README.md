@@ -8,7 +8,7 @@
 
 **Your notes are plain Markdown files in a folder you own.**<br>
 Rust Vault gives that folder a fast, beautiful workspace: links, graph, bases, canvas, sketches and maps, in one Rust binary.<br>
-On macOS and Android, or built from source on Linux and Windows.
+On macOS, Windows, Linux and Android.
 
 [![tests](https://img.shields.io/github/actions/workflow/status/Sandeep332005/rust-vault/ci.yml?branch=main&style=flat-square&label=tests&logo=githubactions&logoColor=white)](https://github.com/Sandeep332005/rust-vault/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-7B0015?style=flat-square&logo=rust&logoColor=white)](https://doc.rust-lang.org/edition-guide/rust-2024/)
@@ -62,8 +62,11 @@ Each one is listed with what exists today in [docs/coverage.md](docs/coverage.md
 
 ## Community
 
-Questions, ideas and show-and-tell live in [GitHub Discussions](https://github.com/Sandeep332005/rust-vault/discussions).
-Found a bug? [Open an issue](https://github.com/Sandeep332005/rust-vault/issues).
+<a href="https://discord.gg/bFVsPfkTH9"><img src="https://img.shields.io/badge/Discord-join_the_Rust_Vault_server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Rust Vault Discord server"></a>
+
+Chat on **[Discord](https://discord.gg/bFVsPfkTH9)**: channels for help, show-and-tell, and each platform (macOS, Windows,
+Linux, Android). Longer ideas fit [GitHub Discussions](https://github.com/Sandeep332005/rust-vault/discussions),
+and bugs go in [issues](https://github.com/Sandeep332005/rust-vault/issues).
 
 ---
 
@@ -91,6 +94,19 @@ It asks for a folder to use as your vault.
 **Android** (8.0 or later, 64-bit): download the `.apk` from [Releases](https://github.com/Sandeep332005/rust-vault/releases/latest)
 and open it on your phone, allowing installs from that app when asked. Notes live in
 `Android/data/io.github.sandeep332005.rustvault/files/Vault`, which you can reach over USB.
+
+**Windows** (10 or later, 64-bit): download the `windows-x86_64.zip` from [Releases](https://github.com/Sandeep332005/rust-vault/releases/latest),
+unzip it anywhere and double-click **Rust Vault.cmd**. It opens in your browser; your notes live in
+`Documents\Rust Vault`. Windows may warn that the app is unrecognised (it is not code-signed): choose
+**More info → Run anyway**.
+
+**Linux** (x86_64 or arm64): download the matching `.tar.gz` from [Releases](https://github.com/Sandeep332005/rust-vault/releases/latest), then
+
+```sh
+tar xzf Rust-Vault-*-linux-*.tar.gz && cd Rust-Vault-*/ && ./rust-vault-app.sh
+```
+
+Your notes live in `~/Documents/Rust Vault`. Set `RUST_VAULT_DIR` to use another folder.
 
 **From source** (macOS, Linux, Windows):
 
@@ -185,6 +201,7 @@ src/
   web.rs        the web UI: a small HTTP server and the whole page
 apps/macos/     the native Mac app (Swift + WebKit) and its build script
 apps/android/   the Android app (Java + WebView, engine built with the NDK)
+apps/desktop/   Windows and Linux launchers; .github/workflows/release.yml builds those downloads
 site/          the website (GitHub Pages)
 editor/         the Live Preview editor and map view (CodeMirror 6, Leaflet), bundled by esbuild
 tests/          test runner, demo vault fixtures, browser suites
