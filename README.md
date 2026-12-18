@@ -4,31 +4,30 @@
 
 # Rust Vault
 
+### **[Download](https://github.com/Sandeep332005/rust-vault/releases/latest) · [Benchmark](#benchmark) · [Coverage](#coverage) · [Community](#community) · [Build](#install-in-a-minute)**
+
 **Your notes are plain Markdown files in a folder you own.**<br>
-Rust Vault gives that folder a fast, beautiful workspace: links, graph, bases, canvas and maps, in one Rust binary.
+Rust Vault gives that folder a fast, beautiful workspace: links, graph, bases, canvas, sketches and maps, in one Rust binary.<br>
+On macOS and Android, or built from source on Linux and Windows.
 
 [![tests](https://img.shields.io/github/actions/workflow/status/Sandeep332005/rust-vault/ci.yml?branch=main&style=flat-square&label=tests&logo=githubactions&logoColor=white)](https://github.com/Sandeep332005/rust-vault/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-7B0015?style=flat-square&logo=rust&logoColor=white)](https://doc.rust-lang.org/edition-guide/rust-2024/)
-[![48x smaller than Obsidian](https://img.shields.io/badge/48%C3%97_smaller-11_MB_vs_526_MB-7B0015?style=flat-square&logo=apple&logoColor=white)](#48-smaller)
+[![48x smaller than Obsidian](https://img.shields.io/badge/48%C3%97_smaller-11_MB_vs_526_MB-7B0015?style=flat-square&logo=apple&logoColor=white)](#benchmark)
+[![Obsidian core plugins covered](https://img.shields.io/badge/core_plugins-22_%2F_30-7B0015?style=flat-square&logo=markdown&logoColor=white)](#coverage)
 [![no account](https://img.shields.io/badge/account-not_needed-2F6B3B?style=flat-square&logo=shield&logoColor=white)](#why-rust-vault)
-[![checks](https://img.shields.io/badge/checks-45_Rust_%C2%B7_228_browser-555?style=flat-square&logo=checkmarx&logoColor=white)](tests/README.md)
+[![checks](https://img.shields.io/badge/checks-48_Rust_%C2%B7_250%2B_browser-555?style=flat-square&logo=checkmarx&logoColor=white)](tests/README.md)
 [![MIT license](https://img.shields.io/github/license/Sandeep332005/rust-vault?style=flat-square&color=7B0015)](LICENSE)
 [![stars](https://img.shields.io/github/stars/Sandeep332005/rust-vault?style=flat-square&logo=github&color=7B0015)](https://github.com/Sandeep332005/rust-vault/stargazers)
 
-[Website](https://sandeep332005.github.io/rust-vault/) · [Install](#install-in-a-minute) · [Your first five minutes](#your-first-five-minutes) · [Features](#everything-in-the-box) · [CLI](#a-cli-for-your-notes) · [How it's built](#how-its-built)
-
-<br>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/workspace-dark.jpg">
-  <img src="docs/screenshots/workspace-light.jpg" alt="Rust Vault: a note with its properties, its links highlighted in the graph pane, and backlinks in the right sidebar" width="100%">
-</picture>
-
-<sub>A note, its neighbourhood in the graph, and everything that links to it: at a glance.</sub>
+[Website](https://sandeep332005.github.io/rust-vault/) · [Your first five minutes](#your-first-five-minutes) · [Features](#everything-in-the-box) · [CLI](#a-cli-for-your-notes) · [How it's built](#how-its-built)
 
 </div>
 
-## 48× smaller
+## Benchmark
+
+<img src="docs/readme-app.png" alt="Rust Vault on a Mac: a note with its properties, its links highlighted in the graph pane, and backlinks in the right sidebar" width="100%">
+
+**48× smaller on disk than Obsidian.**
 
 <table>
 <tr><th align="left">Installed on a Mac (Apple silicon)</th><th align="right">Size</th><th align="left"></th></tr>
@@ -42,6 +41,29 @@ engine is a single native binary, and the Mac app shows it in the WebKit that ma
 
 <sub>Measured with <code>du -sh</code> on the same Mac, December 2026. Obsidian is a trademark of its owners;
 Rust Vault is an independent project, not affiliated with it.</sub>
+
+## Coverage
+
+<a href="docs/coverage.md"><img src="docs/coverage.svg" alt="Obsidian core plugins covered: 22 of 30. Writing 5 of 9, Finding notes 6 of 8, Links and structure 6 of 6, Boards and views 2 of 4, Keeping and sharing 3 of 3" width="100%"></a>
+
+The [ledger](docs/coverage.md) goes through Obsidian's 30 core plugins one by one. A plugin counts only when
+Rust Vault has a working equivalent you can use today. Two work differently on purpose: **Sync** is git to
+your own GitHub repository rather than a hosted service, and **Publish** builds a static site you can host
+anywhere.
+
+<details>
+<summary><b>8 not built yet</b> · Audio recorder, Footnotes view, Format converter, Page preview, Slides, Unique note creator, Web viewer, Workspaces</summary>
+
+<br>
+
+Each one is listed with what exists today in [docs/coverage.md](docs/coverage.md). Pull requests are welcome.
+
+</details>
+
+## Community
+
+Questions, ideas and show-and-tell live in [GitHub Discussions](https://github.com/Sandeep332005/rust-vault/discussions).
+Found a bug? [Open an issue](https://github.com/Sandeep332005/rust-vault/issues).
 
 ---
 

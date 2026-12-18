@@ -1,0 +1,6 @@
+# Build outputs: esbuild bundles made from editor/ (npm --prefix editor run build)
+assets/rv-editor.js linguist-generated=true
+assets/rv-map.js linguist-generated=true
+# Pages written by `rust-vault publish` into the test vault
+tests/fixtures/vault/_publish/** linguist-generated=true
+tests/fixtures/vault/_site/** linguist-generated=true

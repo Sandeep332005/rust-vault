@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex};
 use crate::graph::VaultGraph;
 use crate::vault::Vault;
 
+/// Where the Help dialog's Community "Join" button goes.
+const COMMUNITY_URL: &str = "https://github.com/Sandeep332005/rust-vault/discussions";
+
 pub fn start_server(mut vault_root: PathBuf, port: u16) -> crate::error::Result<()> {
     let vault = Arc::new(Mutex::new(Vault::open(vault_root.clone())?));
     // The vault the server was started with, and a throwaway sandbox vault of starter notes
@@ -756,7 +759,7 @@ pub fn start_server(mut vault_root: PathBuf, port: u16) -> crate::error::Result<
                 let name = if sandbox { "Rust Vault Sandbox".to_string() } else { vault_display_name(&vault_root) };
                 json_response(200, &serde_json::json!({"name": name, "path": vault_root.display().to_string(), "version": env!("CARGO_PKG_VERSION"), "build": build_id,
                     "sandbox": sandbox, "mainName": vault_display_name(&main_root), "mainPath": main_root.display().to_string(),
-                    "repository": env!("CARGO_PKG_REPOSITORY"), "homepage": env!("CARGO_PKG_HOMEPAGE")}).to_string())
+                    "repository": env!("CARGO_PKG_REPOSITORY"), "homepage": env!("CARGO_PKG_HOMEPAGE"), "community": COMMUNITY_URL}).to_string())
             }
             ("POST", "/api/switch-vault") => {
                 // to=main | sandbox | folder&dir=<path> | new&dir=<parent>&name=<name>
@@ -1010,6 +1013,7 @@ const MAX_BODY: usize = 64 * 1024 * 1024;
 
 /// Read one full HTTP request: headers up to the blank line, then exactly
 /// Content-Length body bytes. A single read() can return a partial body.
+
 fn read_request(stream: &mut std::net::TcpStream) -> Option<HttpRequest> {
     let mut buf: Vec<u8> = Vec::with_capacity(8192);
     let mut chunk = [0u8; 65536];
@@ -11083,8 +11087,8 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
   window.rvOpenGraph = () => { if (currentView !== 'graph') { const b = $('btn-toggle-graph'); if (b) b.click(); } };
 
   var rvHelpLinkUpdaters = [];
-  // Help dialog: Docs opens the built-in help page; GitHub and Community use the links set in
-  // Cargo.toml (repository, homepage) and are disabled until those exist.
+  // Help dialog: Docs opens the built-in help page; GitHub uses Cargo.toml's repository and
+  // Community uses COMMUNITY_URL. Each is disabled while its link is empty.
   (function () {
     const cards = [...document.querySelectorAll('#about-modal .flex-col.gap-gutter-xs > div')];
     const btnOf = re => { const c = cards.find(x => re.test(x.textContent)); return c && c.querySelector('button'); };
@@ -11101,7 +11105,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
       set(); rvHelpLinkUpdaters.push(set);
     };
     link(gh, 'rv-help-github', 'repository', 'repository');
-    link(comm, 'rv-help-community', 'homepage', 'homepage');
+    link(comm, 'rv-help-community', 'community', 'COMMUNITY_URL in src/web.rs');
   })();
 
   // Vault manager: create a vault, open a folder as a vault, or go to Sync.
