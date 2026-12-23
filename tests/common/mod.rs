@@ -536,6 +536,10 @@ impl TestEnv {
             preload = opts.preload_js
         );
         cdp.call("Page.addScriptToEvaluateOnNewDocument", json!({ "source": base_shim })).unwrap();
+        // RV_TEST_CPU_THROTTLE=4 runs the page four times slower, to reproduce a slow CI machine here.
+        if let Some(rate) = std::env::var("RV_TEST_CPU_THROTTLE").ok().and_then(|v| v.parse::<f64>().ok()).filter(|r| *r > 1.0) {
+            cdp.call("Emulation.setCPUThrottlingRate", json!({ "rate": rate })).unwrap();
+        }
 
         let url = format!("http://127.0.0.1:{port}{}", opts.initial_path);
         cdp.call("Page.navigate", json!({ "url": url })).unwrap();
@@ -594,10 +598,38 @@ impl TestEnv {
         std::thread::sleep(Duration::from_millis(500));
     }
 
-    pub fn reload(&mut self) {
-        self.cdp.call("Page.reload", json!({})).unwrap();
-        self.wait_for("!!document.querySelector('#sidebar .sidebar-file')", 12000);
+    /// Polls `cond_js` until it is true. Unlike `wait_for`, a check that throws, or that lands while
+    /// the page is navigating, counts as "not yet".
+    pub fn wait_until(&mut self, cond_js: &str, timeout_ms: u64) -> bool {
+        let expr = format!("(async () => {{ try {{ return Boolean({cond_js}); }} catch (_) {{ return false; }} }})()");
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        while Instant::now() < deadline {
+            let res = self.cdp.call("Runtime.evaluate", json!({ "expression": expr, "awaitPromise": true, "returnByValue": true }));
+            if res.ok().and_then(|v| v["result"]["value"].as_bool()) == Some(true) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        false
+    }
+
+    /// Marks the current page, so `wait_new_page` can tell when it has been replaced.
+    pub fn mark_page(&mut self) {
+        self.eval("window.__rvOldPage = true;");
+    }
+
+    /// Waits until a page loaded after `mark_page` is ready, then lets it settle.
+    pub fn wait_new_page(&mut self, timeout_ms: u64) -> bool {
+        let ok = self.wait_until("!window.__rvOldPage && !!document.querySelector('#sidebar .sidebar-file') && !!window.RVEditor", timeout_ms);
         std::thread::sleep(Duration::from_millis(500));
+        ok
+    }
+
+    pub fn reload(&mut self) {
+        // Page.reload returns before the old page is gone: without the mark, the wait could end on it.
+        self.mark_page();
+        self.cdp.call("Page.reload", json!({})).unwrap();
+        assert!(self.wait_new_page(15000), "the page did not load again after a reload");
     }
 
     pub fn api(&self, method: &str, path: &str, body: &str, headers: &[(&str, &str)]) -> (u16, String) {

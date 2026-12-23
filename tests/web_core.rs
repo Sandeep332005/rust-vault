@@ -137,8 +137,7 @@ fn interaction_plain_and_lived_in() {
         "#);
         assert!(env.wait_for("!document.getElementById('canvas-view').hidden && !!document.querySelector('.rvc')", 6000), "canvas opened");
         env.eval("const add = document.querySelector('.rvc-toolbar button'); if (add) add.click();");
-        env.sleep_ms(900);
-        assert!(env.eval_bool("return document.querySelectorAll('.rvc-node').length > 0;"), "canvas card added");
+        assert!(env.wait_for("document.querySelectorAll('.rvc-node').length > 0", 6000), "canvas card added");
         let errs = env.filtered_errors();
         assert!(errs.is_empty(), "interaction (lived={lived}) errors: {errs:?}");
     }

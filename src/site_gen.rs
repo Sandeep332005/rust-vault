@@ -271,7 +271,7 @@ const PLATFORMS: &[PlatformCard] = &[
     PlatformCard {
         icon_svg: APPLE_SVG,
         name: "macOS",
-        meta_html: "Apple silicon · macOS 12+<br>.dmg · 5.8 MB",
+        meta_html: "Apple silicon · macOS 12+<br>.dmg · 5.9 MB",
         label: "Download",
         href: "https://github.com/Sandeep332005/rust-vault/releases/latest",
         primary: true,
@@ -365,9 +365,9 @@ pub fn render_site_html() -> String {
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
 <title>Rust Vault: your notes, as plain files, in one small app</title>\n\
-<meta name=\"description\" content=\"Rust Vault is a local-first Markdown knowledge base written in Rust: links, graph, bases, canvas and maps over a folder of plain files. 10 MB on disk.\">\n\
+<meta name=\"description\" content=\"Rust Vault is a local-first Markdown knowledge base written in Rust: links, graph, bases, canvas and maps over a folder of plain files. 10.5 MB on disk.\">\n\
 <meta property=\"og:title\" content=\"Rust Vault\">\n\
-<meta property=\"og:description\" content=\"Your notes as plain Markdown in a folder you own. Links, graph, bases, canvas and maps, in a 10 MB app.\">\n\
+<meta property=\"og:description\" content=\"Your notes as plain Markdown in a folder you own. Links, graph, bases, canvas and maps, in a 10.5 MB app.\">\n\
 <meta property=\"og:type\" content=\"website\">\n\
 <meta property=\"og:url\" content=\"https://sandeep332005.github.io/rust-vault/\">\n\
 <meta property=\"og:image\" content=\"https://sandeep332005.github.io/rust-vault/img/social-card.png\">\n\
@@ -386,7 +386,7 @@ pub fn render_site_html() -> String {
 <p class=\"lead\">Rust Vault turns a folder of plain Markdown into a fast, connected workspace: links, a graph of everything, bases, canvas and maps. No account. No lock-in. Eleven megabytes.</p>\
 <div class=\"cta\"><a class=\"btn btn-primary\" href=\"https://github.com/Sandeep332005/rust-vault/releases/latest\">{apple_btn}Download for Mac</a>\
 <a class=\"btn btn-ghost\" href=\"https://github.com/Sandeep332005/rust-vault\">{gh_btn}Star on GitHub</a></div>\
-<div class=\"cta-note\">macOS 12+ · Apple silicon · 5.8 MB download · MIT licensed · {done}/{total} Obsidian core plugins</div>\
+<div class=\"cta-note\">macOS 12+ · Apple silicon · 5.9 MB download · MIT licensed · {done}/{total} Obsidian core plugins</div>\
 <div class=\"shot reveal\"><div class=\"bar\"><i></i><i></i><i></i></div>\
 <picture><source media=\"(prefers-color-scheme: light)\" srcset=\"img/workspace-light.jpg\"><img src=\"img/workspace-dark.jpg\" alt=\"The Rust Vault workspace: a note, its links highlighted in the graph, and backlinks\"></picture></div>\
 </div></header>\n\
@@ -395,10 +395,10 @@ pub fn render_site_html() -> String {
 <h2>Everything you need.<br><em>Nothing you don't.</em></h2>\
 <p class=\"sub\">A whole Electron browser ships inside most note apps. Rust Vault's engine is one native binary, and the Mac app wraps it in the WebKit your Mac already has.</p></div>\
 <div class=\"reveal\"><div class=\"bars\" id=\"bars\">\
-<div class=\"bar-row\"><div class=\"lbl\"><b>Rust Vault 0.1 for Mac</b><span>10 MB</span></div><div class=\"track\"><div class=\"fill rv\" style=\"--w:1.9%\"></div></div></div>\
+<div class=\"bar-row\"><div class=\"lbl\"><b>Rust Vault 0.1 for Mac</b><span>10.5 MB</span></div><div class=\"track\"><div class=\"fill rv\" style=\"--w:2%\"></div></div></div>\
 <div class=\"bar-row\"><div class=\"lbl\"><b>Obsidian 1.15.1 for Mac</b><span>526 MB</span></div><div class=\"track\"><div class=\"fill ob\" style=\"--w:100%\"></div><span class=\"tag\">Electron + Chromium + Node.js</span></div></div>\
 <p class=\"foot\">Installed app size measured with <code>du</code> on the same Mac (Apple silicon), December 2026. Obsidian is a trademark of its owners; Rust Vault is an independent project, not affiliated with it.</p></div>\
-<div class=\"stats\"><div class=\"stat\"><b>5.8 MB</b><span>Mac download (.dmg)</span></div><div class=\"stat\"><b>1</b><span>binary: engine, server and CLI</span></div><div class=\"stat\"><b>0</b><span>accounts or cloud services</span></div></div></div>\
+<div class=\"stats\"><div class=\"stat\"><b>5.9 MB</b><span>Mac download (.dmg)</span></div><div class=\"stat\"><b>1</b><span>binary: engine, server and CLI</span></div><div class=\"stat\"><b>0</b><span>accounts or cloud services</span></div></div></div>\
 </div></div></section>\n\
 {features_html}\
 <section class=\"feature\"><div class=\"wrap\"><div class=\"reveal\" style=\"text-align:center;max-width:720px;margin:0 auto\"><p class=\"eyebrow\">In the box</p><h2>A complete workspace, <em>not a demo.</em></h2></div><div class=\"cards\">{cards_html}</div></div></section>\n\

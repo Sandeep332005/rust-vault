@@ -16,6 +16,16 @@ Each browser suite starts the release binary on a free port with a fresh copy of
 (a small demo vault), so suites can create, move and delete files freely. The map suite adds
 `tests/fixtures/map` on top. The shared harness is `tests/common/mod.rs`.
 
+CI machines are slower than most laptops. To see how the suites behave there, run the page's
+JavaScript several times slower:
+
+```sh
+RV_TEST_CPU_THROTTLE=4 tests/run.sh web_features
+```
+
+When the page reloads (switching vaults does), use `env.mark_page()` before the action and
+`env.wait_new_page(ms)` after it, never a fixed sleep: the reload can take longer than any guess.
+
 Needs Rust and Google Chrome (or Chromium). CI also builds `assets/rv-live.wasm.gz` from
 `crates/rv-live` first; to rebuild it locally:
 

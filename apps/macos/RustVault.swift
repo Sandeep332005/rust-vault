@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()   // keeps the workspace layout between launches
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        // Slides can fill the screen.
+        if #available(macOS 12.3, *) { config.preferences.isElementFullscreenEnabled = true }
         webView = WKWebView(frame: .zero, configuration: config)
         webView.uiDelegate = self
         webView.navigationDelegate = self
@@ -209,9 +211,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     func isLocal(_ url: URL?) -> Bool { url?.host == "localhost" || url?.host == "127.0.0.1" || url?.scheme == "about" }
 
-    // Links to other sites open in the default browser; the workspace stays in the app.
+    // Links to other sites open in the default browser; the workspace stays in the app. Only the
+    // page itself is checked: frames inside it (the Web viewer's tabs) may show other sites.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if let url = action.request.url, !isLocal(url), url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto" {
+        if let url = action.request.url, !isLocal(url), url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto",
+           action.targetFrame?.isMainFrame ?? true {
             NSWorkspace.shared.open(url)
             decisionHandler(.cancel)
             return
@@ -257,6 +261,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24)); field.stringValue = defaultText ?? ""
         a.accessoryView = field; a.addButton(withTitle: "OK"); a.addButton(withTitle: "Cancel")
         completionHandler(a.runModal() == .alertFirstButtonReturn ? field.stringValue : nil)
+    }
+
+    // The Audio recorder asks for the microphone. Only the app's own local pages may use it;
+    // macOS then asks the person once, using NSMicrophoneUsageDescription.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let local = origin.host == "localhost" || origin.host == "127.0.0.1"
+        decisionHandler(local && frame.isMainFrame && type == .microphone ? .grant : .deny)
     }
 
     // File inputs (attachments, imports).

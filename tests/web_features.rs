@@ -204,26 +204,27 @@ fn stitch_and_sandbox_suite() {
     env.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
     env.sleep_ms(150);
 
-    // Switch to sandbox vault and test sandbox phase!
+    // Switch to sandbox vault and test sandbox phase! Switching vaults reloads the page.
     env.eval("localStorage.setItem('rv-last-file', 'Ideas.md');");
     env.eval("document.querySelector('#rv-st-badge').click();");
     env.sleep_ms(150);
+    env.mark_page();
     env.eval(r#"[...document.querySelectorAll('#rv-vh-menu .rv-menu-item')].find(b => /Sandbox/.test(b.textContent)).click();"#);
-    env.sleep_ms(1000);
+    assert!(env.wait_new_page(15000), "switching to the sandbox should load the page again");
     let info = env.api_json("GET", "/api/vault-info", "");
     assert_eq!(info["sandbox"].as_bool(), Some(true));
     assert_eq!(info["name"].as_str(), Some("Rust Vault Sandbox"));
 
     // Reload to inspect sandbox UI phase
     env.reload();
-    assert!(env.eval_bool(r#"
-        return !!document.querySelector('#rv-sandbox-banner') &&
+    assert!(env.wait_until(r#"
+        !!document.querySelector('#rv-sandbox-banner') &&
                document.querySelector('#rv-st-vault').textContent === 'Rust Vault Sandbox' &&
                document.querySelector('#rv-st-ready-text').textContent === 'Sandbox vault' &&
                document.querySelector('#rv-help-sandbox').textContent === 'Exit' &&
                [...document.querySelectorAll('#sidebar .sidebar-file')].map(e => e.dataset.file).sort().join(',') ===
-               'Daily note.md,Guides/Formatting.md,Guides/Links and graph.md,Start here.md';
-    "#));
+               'Daily note.md,Guides/Formatting.md,Guides/Links and graph.md,Start here.md'
+    "#, 8000), "the sandbox banner, status bar and files should show after a reload");
 
     let mp = info["mainPath"].as_str().unwrap().to_string();
     env.eval(&format!(
@@ -231,8 +232,9 @@ fn stitch_and_sandbox_suite() {
         serde_json::to_string(&format!("rv-state:{mp}")).unwrap(),
         serde_json::to_string(&mp).unwrap()
     ));
+    env.mark_page();
     env.eval("document.querySelector('#rv-sandbox-banner .rv-sb-exit').click();");
-    env.sleep_ms(1200);
+    assert!(env.wait_new_page(15000), "leaving the sandbox should load the page again");
     let back = env.api_json("GET", "/api/vault-info", "");
     assert_eq!(back["sandbox"].as_bool(), Some(false));
     assert_eq!(back["name"].as_str(), Some("vtest"));
