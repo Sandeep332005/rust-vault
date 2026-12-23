@@ -107,6 +107,18 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                     JS.len()
                 )
             }
+            ("GET", "/assets/rv-live.wasm") => {
+                // Rust Live Preview parser core (src/live_parse.rs via crates/rv-live). Stored
+                // gzip-compressed to keep the app small; the browser decompresses it.
+                const WASM: &[u8] = include_bytes!("../assets/rv-live.wasm.gz");
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/wasm\r\nContent-Encoding: gzip\r\nCache-Control: no-cache\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+                    WASM.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(WASM);
+                continue;
+            }
             ("GET", "/assets/rv-map.js") => {
                 // Leaflet for the Bases map view (editor/src/map.js), fetched only when a map view opens.
                 const JS: &str = include_str!("../assets/rv-map.js");

@@ -12,10 +12,10 @@ On macOS, Windows, Linux and Android.
 
 [![tests](https://img.shields.io/github/actions/workflow/status/Sandeep332005/rust-vault/ci.yml?branch=main&style=flat-square&label=tests&logo=githubactions&logoColor=white)](https://github.com/Sandeep332005/rust-vault/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-7B0015?style=flat-square&logo=rust&logoColor=white)](https://doc.rust-lang.org/edition-guide/rust-2024/)
-[![48x smaller than Obsidian](https://img.shields.io/badge/48%C3%97_smaller-11_MB_vs_526_MB-7B0015?style=flat-square&logo=apple&logoColor=white)](#benchmark)
+[![50x smaller than Obsidian](https://img.shields.io/badge/50%C3%97_smaller-10_MB_vs_526_MB-7B0015?style=flat-square&logo=apple&logoColor=white)](#benchmark)
 [![Obsidian core plugins covered](https://img.shields.io/badge/core_plugins-22_%2F_30-7B0015?style=flat-square&logo=markdown&logoColor=white)](#coverage)
 [![no account](https://img.shields.io/badge/account-not_needed-2F6B3B?style=flat-square&logo=shield&logoColor=white)](#why-rust-vault)
-[![checks](https://img.shields.io/badge/checks-48_Rust_%C2%B7_250%2B_browser-555?style=flat-square&logo=checkmarx&logoColor=white)](tests/README.md)
+[![checks](https://img.shields.io/badge/checks-60_Rust_%C2%B7_226_in_Chrome-555?style=flat-square&logo=checkmarx&logoColor=white)](tests/README.md)
 [![MIT license](https://img.shields.io/github/license/Sandeep332005/rust-vault?style=flat-square&color=7B0015)](LICENSE)
 [![stars](https://img.shields.io/github/stars/Sandeep332005/rust-vault?style=flat-square&logo=github&color=7B0015)](https://github.com/Sandeep332005/rust-vault/stargazers)
 
@@ -27,11 +27,11 @@ On macOS, Windows, Linux and Android.
 
 <img src="docs/readme-app.png" alt="Rust Vault on a Mac: a note with its properties, its links highlighted in the graph pane, and backlinks in the right sidebar" width="100%">
 
-**48× smaller on disk than Obsidian.**
+**50× smaller on disk than Obsidian.**
 
 <table>
 <tr><th align="left">Installed on a Mac (Apple silicon)</th><th align="right">Size</th><th align="left"></th></tr>
-<tr><td><b>Rust Vault 0.1</b></td><td align="right"><b>11 MB</b></td><td><code>▍</code></td></tr>
+<tr><td><b>Rust Vault 0.1</b></td><td align="right"><b>10 MB</b></td><td><code>▍</code></td></tr>
 <tr><td>Obsidian 1.15.1</td><td align="right">526 MB</td><td><code>████████████████████████████████████████████████</code></td></tr>
 </table>
 
@@ -79,7 +79,7 @@ service that wanted a subscription. Rust Vault is built so that can't happen to 
   nothing is lost: any editor can open them.
 - **Nothing to sign up for.** No account and no cloud service: your notes are never uploaded anywhere
   unless you set up git sync to a remote of your own.
-- **Tiny.** The Mac app is 11 MB, 48× smaller than an Electron note app. No bundled browser, no runtime.
+- **Tiny.** The Mac app is 10 MB, 50× smaller than an Electron note app. No bundled browser, no runtime.
 - **Bring the vault you already have.** Point it at an existing Markdown vault; its settings folder is
   imported on first open and the original is left untouched.
 - **Try it with zero risk.** The built-in **sandbox vault** is a throwaway set of example notes, created
@@ -204,16 +204,19 @@ apps/android/   the Android app (Java + WebView, engine built with the NDK)
 apps/desktop/   Windows and Linux launchers; .github/workflows/release.yml builds those downloads
 site/          the website (GitHub Pages)
 editor/         the Live Preview editor and map view (CodeMirror 6, Leaflet), bundled by esbuild
-tests/          test runner, demo vault fixtures, browser suites
+crates/rv-live/ the Live Preview parser compiled to WebAssembly
+tests/          test runner, demo vault fixtures, browser suites (Rust, headless Chrome)
 ```
 
-- **Rust** for the engine: parsing, indexing, graph, search, file operations.
+- **Rust** for the engine: parsing, indexing, graph, search, file operations, and the Live Preview
+  parser, which runs in the editor as WebAssembly (`src/live_parse.rs`, built by `crates/rv-live`).
 - **No framework** in the page: plain JavaScript, so it's fast to load and easy to read.
-- **Tested like a user would use it:** over 250 browser checks drive the real page against a real server
-  (tabs, drag and drop, menus, bases, maps, graph, sketches, GitHub sync, vaults, sandbox) on a fresh copy of a demo vault.
+- **Tested like a user would use it, in Rust:** 226 checks in 15 suites drive the real page in headless
+  Chrome against a real server (tabs, drag and drop, menus, bases, maps, graph, sketches, GitHub sync,
+  vaults, sandbox, Live Preview) on a fresh copy of a demo vault, plus 60 Rust unit tests.
 
 ```sh
-tests/run.sh          # Rust + editor + browser suites
+tests/run.sh          # Rust unit tests + browser suites in headless Chrome
 ```
 
 Details in [tests/README.md](tests/README.md).

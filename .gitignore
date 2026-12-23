@@ -1,4 +1,5 @@
 /target
+crates/rv-live/target/
 editor/node_modules/
 editor/test/out.mjs
 editor/test/.out.mjs

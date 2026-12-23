@@ -197,6 +197,30 @@ enum Commands {
         #[command(subcommand)]
         action: SyncAction,
     },
+
+    /// Generate docs/coverage.svg and docs/coverage.md from the Rust ledger
+    Coverage {
+        /// Docs directory to write into
+        #[arg(short, long, default_value = "docs")]
+        output: PathBuf,
+    },
+
+    /// Build assets/help.html from docs/help.md
+    BuildHelp {
+        /// Input Markdown file
+        #[arg(short, long, default_value = "docs/help.md")]
+        input: PathBuf,
+        /// Output HTML file
+        #[arg(short, long, default_value = "assets/help.html")]
+        output: PathBuf,
+    },
+
+    /// Build site/index.html from Rust site metadata
+    BuildSite {
+        /// Output HTML file
+        #[arg(short, long, default_value = "site/index.html")]
+        output: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -960,6 +984,21 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
             }
+        }
+
+        Commands::Coverage { output } => {
+            let (done, total) = rust_vault::coverage::write_coverage(&output)?;
+            println!("{done} / {total}");
+        }
+
+        Commands::BuildHelp { input, output } => {
+            rust_vault::site_gen::build_help(&input, &output)?;
+            println!("help → {}", output.display());
+        }
+
+        Commands::BuildSite { output } => {
+            rust_vault::site_gen::build_site(&output)?;
+            println!("site → {}", output.display());
         }
     }
 

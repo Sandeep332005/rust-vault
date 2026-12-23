@@ -29,24 +29,25 @@ table{border-collapse:collapse;width:100%;font:14px/1.4 "Space Grotesk",system-u
 <p class="lead">Rust Vault keeps your notes as plain Markdown files in a folder on your computer, called a vault. Everything you see here is read from and written to those files.</p>
 <p>Start the app with <code>rust-vault --vault &lt;folder&gt; web</code> and open <code>http://localhost:3000</code>. The left sidebar lists your files, the centre shows open notes in tabs, and the right sidebar shows backlinks, outgoing links, tags, properties and the outline of the current note.</p>
 <h2 id="vaults">Vaults and the sandbox</h2>
-<p>Click the vault name at the bottom of the left sidebar, or the badge in the top bar, to switch vaults. <b>Manage vaults…</b> can create a new vault in a folder you name, or open an existing folder of Markdown files as a vault. Vaults you open are remembered in this browser.</p>
-<h3>Sandbox vault</h3>
+<p>Click the vault name at the bottom of the left sidebar, or the badge in the top bar, to switch vaults. <strong>Manage vaults…</strong> can create a new vault in a folder you name, or open an existing folder of Markdown files as a vault. Vaults you open are remembered in this browser.</p>
+<h3 id="sandbox-vault">Sandbox vault</h3>
 <p>The sandbox is a throwaway vault of example notes for trying features safely. It is created fresh each time you open it and deleted when you leave it, so don't keep real notes there. Open it from the vault menu, the Help dialog, or the command palette.</p>
 <h2 id="notes">Notes and editing</h2>
-<p>Notes open in Live Preview: Markdown is formatted as you type and shown as source only around the cursor. Switch a note to Reading view, or to Source mode, from the <b>…</b> menu in the note's header.</p>
-<h3>Formatting</h3>
-<table><tr><th>Write</th><th>To get</th></tr>
+<p>Notes open in Live Preview: Markdown is formatted as you type and shown as source only around the cursor. Switch a note to Reading view, or to Source mode, from the <strong>…</strong> menu in the note's header.</p>
+<h3 id="formatting">Formatting</h3>
+<table><thead><tr><th>Write</th><th>To get</th></tr></thead><tbody>
 <tr><td><code>**bold**</code> <code>*italic*</code> <code>==highlight==</code> <code>~~strike~~</code></td><td>Inline styles</td></tr>
 <tr><td><code># Heading</code> to <code>###### Heading</code></td><td>Headings</td></tr>
 <tr><td><code>- item</code>, <code>1. item</code>, <code>- [ ] task</code></td><td>Lists and checklists</td></tr>
 <tr><td><code>&gt; [!tip] Title</code></td><td>Callouts (note, tip, warning, …)</td></tr>
 <tr><td><code>```lang</code> … <code>```</code></td><td>Code blocks; <code>```base</code> embeds a base</td></tr>
 <tr><td><code>| a | b |</code></td><td>Tables</td></tr>
-<tr><td><code>![[image.png]]</code></td><td>Embedded images, notes, bases and canvases</td></tr></table>
-<h3>Slash commands</h3>
-<p>With the Slash commands core plugin on (Settings → Core plugins), type <kbd>/</kbd> at the start of a line or after a space to run any command from the editor.</p>
+<tr><td><code>![[image.png]]</code></td><td>Embedded images, notes, bases and canvases</td></tr>
+</tbody></table>
+<h3 id="slash-commands">Slash commands</h3>
+<p>With the Slash commands core plugin on (Settings → Core plugins), type <code>/</code> at the start of a line or after a space to run any command from the editor.</p>
 <h2 id="links">Links, backlinks and graph</h2>
-<p>Type <kbd>[[</kbd> to link to another note; a link to a note that doesn't exist yet creates it when clicked. Renaming or moving a file updates the links that point to it. The right sidebar lists linked and unlinked mentions of the current note. The graph view draws every note and link; the right pane keeps a graph tab of its own.</p>
+<p>Type <code>[[</code> to link to another note; a link to a note that doesn't exist yet creates it when clicked. Renaming or moving a file updates the links that point to it. The right sidebar lists linked and unlinked mentions of the current note. The graph view draws every note and link; the right pane keeps a graph tab of its own.</p>
 <h2 id="properties">Properties and tags</h2>
 <p>Properties are YAML front matter at the top of a note, between <code>---</code> lines. Edit them in the Properties panel above the note; only the property you change is rewritten. Tags are written <code>#tag</code> in the text or listed in a <code>tags</code> property.</p>
 <h2 id="bases">Bases</h2>
@@ -54,18 +55,24 @@ table{border-collapse:collapse;width:100%;font:14px/1.4 "Space Grotesk",system-u
 <h2 id="canvas">Canvas</h2>
 <p>A canvas (<code>.canvas</code> file) is an infinite board of cards: text, notes, files and links, joined by arrows. Drag to move, scroll to pan, and use the toolbar to add cards and zoom.</p>
 <h2 id="panes">Tabs and panes</h2>
-<p>Every note opens in a tab. Drag tabs to reorder them, or onto the other pane to move them; drop explorer files on a tab bar to open them there. The <b>…</b> menu can split the view right or down. <b>Stack tabs</b>, in the open-tabs list, turns inactive tabs into spines beside the active note.</p>
+<p>Every note opens in a tab. Drag tabs to reorder them, or onto the other pane to move them; drop explorer files on a tab bar to open them there. The <strong>…</strong> menu can split the view right or down. <strong>Stack tabs</strong>, in the open-tabs list, turns inactive tabs into spines beside the active note.</p>
 <h2 id="search">Search and navigation</h2>
-<p><kbd>⌘O</kbd> opens Go to file; <kbd>⌘P</kbd> opens the command palette. The Search tab in the left sidebar searches the text of every note, and Saved keeps your bookmarks.</p>
+<p><code>⌘O</code> opens Go to file; <code>⌘P</code> opens the command palette. The Search tab in the left sidebar searches the text of every note, and Saved keeps your bookmarks.</p>
 <h2 id="sync">Sync</h2>
 <p>Sync keeps the vault in a git repository. The icon at the right of the status bar shows whether the vault is set up and whether there are changes not yet snapshotted; the Sync view takes snapshots and pushes or pulls when a remote is configured.</p>
 <h2 id="settings">Settings and plugins</h2>
 <p>Open Settings from the gear at the bottom of the left sidebar. Appearance sets the light or dark scheme, the accent colour, the interface style (Crimson or Classic), the fonts and where they come from. Core plugins turns features such as Daily notes, Templates, Slash commands and Sync on or off.</p>
 <h2 id="keys">Keyboard shortcuts</h2>
-<table><tr><th>Shortcut</th><th>Action</th></tr>
-<tr><td><kbd>⌘O</kbd></td><td>Go to file</td></tr><tr><td><kbd>⌘P</kbd></td><td>Command palette</td></tr>
-<tr><td><kbd>⌘N</kbd></td><td>New note</td></tr><tr><td><kbd>⌘G</kbd></td><td>Open graph</td></tr>
-<tr><td><kbd>⌘B</kbd> / <kbd>⌘I</kbd></td><td>Bold / italic</td></tr><tr><td><kbd>⌘L</kbd></td><td>Toggle checklist</td></tr>
-<tr><td><kbd>⌘/</kbd></td><td>Toggle comment</td></tr><tr><td><kbd>⌘E</kbd></td><td>Switch between editing and reading view</td></tr><tr><td><kbd>⌘K</kbd></td><td>Go to file (also <kbd>⌘O</kbd>)</td></tr></table>
+<table><thead><tr><th>Shortcut</th><th>Action</th></tr></thead><tbody>
+<tr><td><code>⌘O</code></td><td>Go to file</td></tr>
+<tr><td><code>⌘P</code></td><td>Command palette</td></tr>
+<tr><td><code>⌘N</code></td><td>New note</td></tr>
+<tr><td><code>⌘G</code></td><td>Open graph</td></tr>
+<tr><td><code>⌘B</code> / <code>⌘I</code></td><td>Bold / italic</td></tr>
+<tr><td><code>⌘L</code></td><td>Toggle checklist</td></tr>
+<tr><td><code>⌘/</code></td><td>Toggle comment</td></tr>
+<tr><td><code>⌘E</code></td><td>Switch between editing and reading view</td></tr>
+<tr><td><code>⌘K</code></td><td>Go to file (also <code>⌘O</code>)</td></tr>
+</tbody></table>
 <p>All shortcuts can be changed in Settings → Hotkeys. On Windows and Linux, use Ctrl in place of ⌘.</p>
 </main></div></body></html>

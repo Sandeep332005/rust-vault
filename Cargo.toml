@@ -48,3 +48,8 @@ thiserror = "2"
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+# One optimisation pass over the whole program: a smaller, faster binary. Builds take longer.
+lto = true
+codegen-units = 1

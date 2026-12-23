@@ -1,19 +1,25 @@
 # Tests
 
+Every test is written in Rust.
+
 ```sh
-tests/run.sh             # everything: Rust, editor and browser suites
-tests/run.sh vault       # only browser suites whose name contains "vault"
+tests/run.sh              # everything: Rust unit tests, then the browser suites
+tests/run.sh web_bases    # only one browser suite file (web_core, web_bases, web_workspace, web_features)
 ```
 
 | Layer | Where | What it covers |
 | --- | --- | --- |
-| Rust unit tests | `src/**` (`cargo test --lib`) | parsing, links, metadata, vault operations |
-| Editor unit tests | `editor/test/*.test.mjs` | Live Preview decorations, blocks, code blocks, media, slash commands, find |
-| Browser suites | `tests/web/*.test.js` | the real page in jsdom against a real server: tabs, folders, menus, bases, maps, graph, vaults, sandbox, Stitch look |
+| Rust unit tests | `src/**` (`cargo test --lib`) | parsing, links, metadata, vault operations, git sync, the Live Preview parser (`src/live_parse.rs`), the coverage ledger and the website generator |
+| Browser suites | `tests/web_*.rs` | the real page in headless Chrome, driven over the DevTools protocol, against a real server: tabs, folders, menus, bases, maps, graph, sketches, GitHub sync, vaults, sandbox, Live Preview and slash commands |
 
-Each browser suite gets a fresh copy of `tests/fixtures/vault` (a small demo vault), served by the
-release binary on port 3077 (`RV_TEST_PORT` to change it), so suites can create, move and delete
-files freely. The map suite adds `tests/fixtures/map` on top.
+Each browser suite starts the release binary on a free port with a fresh copy of `tests/fixtures/vault`
+(a small demo vault), so suites can create, move and delete files freely. The map suite adds
+`tests/fixtures/map` on top. The shared harness is `tests/common/mod.rs`.
 
-Needs Rust, Node 20+ and jsdom: `npm ci --prefix editor && npm i --prefix editor --no-save jsdom@30`,
-or point `JSDOM_PATH` at an existing jsdom install.
+Needs Rust and Google Chrome (or Chromium). CI also builds `assets/rv-live.wasm.gz` from
+`crates/rv-live` first; to rebuild it locally:
+
+```sh
+cargo build --manifest-path crates/rv-live/Cargo.toml --target wasm32-unknown-unknown --release
+gzip -9 -n -c crates/rv-live/target/wasm32-unknown-unknown/release/rv_live.wasm > assets/rv-live.wasm.gz
+```

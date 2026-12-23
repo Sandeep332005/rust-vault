@@ -9,13 +9,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: editor/package-lock.json
-      - name: Install editor dependencies
-        run: npm ci --prefix editor && npm i --prefix editor --no-save jsdom@30
-      - name: Run all tests
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Build rv-live.wasm
+        run: |
+          cargo build --manifest-path crates/rv-live/Cargo.toml --target wasm32-unknown-unknown --release
+          gzip -9 -n -c crates/rv-live/target/wasm32-unknown-unknown/release/rv_live.wasm > assets/rv-live.wasm.gz
+      - name: Run all Rust unit & headless Chrome integration tests
         run: tests/run.sh
