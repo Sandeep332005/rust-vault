@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use crate::SlashPath;
 
 use serde::{Deserialize, Serialize};
 
@@ -79,7 +80,7 @@ impl BookmarkStore {
     }
 
     pub fn add_file(&mut self, path: &str) {
-        if self.file_paths().iter().any(|p| p.to_string_lossy() == path) {
+        if self.file_paths().iter().any(|p| p.to_slash_lossy() == path) {
             return;
         }
         let now = std::time::SystemTime::now()

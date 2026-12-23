@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use rust_vault::SlashPath;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -731,7 +732,7 @@ fn main() -> anyhow::Result<()> {
                 std::collections::HashMap::new();
             for f in &files {
                 let name = f.file_stem()
-                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .map(|s| s.to_slash_lossy().to_lowercase())
                     .unwrap_or_default();
                 basename_count.entry(name).or_default().push(f.clone());
             }

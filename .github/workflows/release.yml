@@ -58,7 +58,13 @@ jobs:
           files=$(curl -sf localhost:3123/api/files)
           echo "$files" | head -c 400; echo
           echo "$files" | grep -q 'projects/' || { echo "no subfolder paths with /"; exit 1; }
-          if echo "$files" | grep -q '\\\\'; then echo "a path uses a backslash"; exit 1; fi
+          # Every endpoint that returns vault paths must use "/" (a JSON backslash is written \\).
+          for ep in files folders graph tags notes-meta file-times bases canvases sketches templates assets \
+                    "backlinks?path=Welcome.md" "outgoing?path=Welcome.md" "search?q=rust" "tag-files?tag=meta" \
+                    "daily-config" "stats"; do
+            out=$(curl -s "localhost:3123/api/$ep")
+            if echo "$out" | grep -q '\\\\'; then echo "backslash in /api/$ep: $(echo "$out" | head -c 300)"; exit 1; fi
+          done
           curl -sf "localhost:3123/api/file?path=projects/Rust%20Vault.md" | grep -q 'Rust' || { echo "subfolder note did not open"; exit 1; }
           curl -sf localhost:3123/api/graph | grep -q '"edges"' || { echo "graph failed"; exit 1; }
           kill $pid || true

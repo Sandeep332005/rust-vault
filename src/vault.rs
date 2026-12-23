@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use crate::SlashPath;
 
 use rayon::prelude::*;
 use walkdir::WalkDir;
@@ -74,7 +75,7 @@ impl Vault {
 
                 let rel = path.strip_prefix(&self.root)
                     .unwrap_or(path)
-                    .to_string_lossy();
+                    .to_slash_lossy();
                 !ignore_patterns.iter().any(|re| re.is_match(&rel))
             })
             .map(|e| e.into_path())
@@ -150,11 +151,11 @@ impl Vault {
         static WIKI: Lazy<Regex> = Lazy::new(|| Regex::new(r"\[\[([^\]\|#\^\n]+)([#\^][^\]\|\n]*)?(\|[^\]\n]*)?\]\]").unwrap());
         static MDLINK: Lazy<Regex> = Lazy::new(|| Regex::new(r"\]\(([^)\s#]+)(#[^)\s]*)?\)").unwrap());
 
-        let old_stem = old_path.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let old_stem = old_path.file_stem().map(|s| s.to_slash_lossy().to_lowercase()).unwrap_or_default();
         let points_to_old = |lookup: &links::FileLookup, raw: &str| -> bool {
             let link = raw.replace("%20", " ");
             let link = link.trim();
-            let stem = Path::new(link).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let stem = Path::new(link).file_stem().map(|s| s.to_slash_lossy().to_lowercase()).unwrap_or_default();
             stem == old_stem && lookup.resolve_first(link).as_deref() == Some(old_path)
         };
 
@@ -280,10 +281,10 @@ impl Vault {
     /// Mirrors Rust Vault's getAvailablePath.
     fn get_available_path(&self, path: &Path) -> PathBuf {
         let stem = path.file_stem()
-            .map(|s| s.to_string_lossy().to_string())
+            .map(|s| s.to_slash_lossy().to_string())
             .unwrap_or_default();
         let ext = path.extension()
-            .map(|e| e.to_string_lossy().to_string())
+            .map(|e| e.to_slash_lossy().to_string())
             .unwrap_or("md".into());
         let parent = path.parent().unwrap_or(Path::new(""));
 
@@ -410,7 +411,7 @@ fn import_legacy_config(from: &Path, to: &Path) -> Result<()> {
 /// True for anything inside a dot-folder of the vault (or a dot-file): settings (.rust-vault,
 /// .obsidian), .trash, .vault-history snapshots, .git and the like are never notes.
 pub fn is_hidden_path(rel: &Path) -> bool {
-    rel.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.')))
+    rel.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_slash_lossy().starts_with('.')))
 }
 
 #[cfg(test)]

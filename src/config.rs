@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use crate::SlashPath;
 
 /// Folder inside a vault that holds its settings.
 pub const CONFIG_DIR: &str = ".rust-vault";
@@ -245,7 +246,7 @@ impl WorkspaceLayout {
             .map(|entries| {
                 entries.flatten()
                     .filter_map(|e| {
-                        let name = e.file_name().to_string_lossy().to_string();
+                        let name = e.file_name().to_slash_lossy().to_string();
                         if name.ends_with(".json") {
                             Some(name.trim_end_matches(".json").to_string())
                         } else {

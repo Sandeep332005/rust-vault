@@ -3,6 +3,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use crate::SlashPath;
 
 use crate::graph::VaultGraph;
 use crate::vault::Vault;
@@ -143,7 +144,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
             ("GET", "/api/files") => {
                 let v = vault.lock().unwrap();
                 let mut files: Vec<String> = v.get_markdown_files()
-                    .iter().map(|p| p.to_string_lossy().to_string()).collect();
+                    .iter().map(|p| p.to_slash_lossy().to_string()).collect();
                 files.sort();
                 json_response(200, &serde_json::to_string(&files).unwrap())
             }
@@ -174,7 +175,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                 let p = PathBuf::from(&file_path);
                 match v.create_note(&p, &body) {
                     Ok(actual) => json_response(200, &serde_json::json!({
-                        "path": actual.to_string_lossy()
+                        "path": actual.to_slash_lossy()
                     }).to_string()),
                     Err(e) => json_response(500, &format!("{{\"error\":\"{e}\"}}")),
                 }
@@ -216,7 +217,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                     }
                     let results = engine.search(&q, 20).unwrap_or_default();
                     let items: Vec<serde_json::Value> = results.iter().map(|r| {
-                        serde_json::json!({"path": r.path.to_string_lossy(), "score": r.score})
+                        serde_json::json!({"path": r.path.to_slash_lossy(), "score": r.score})
                     }).collect();
                     json_response(200, &serde_json::to_string(&items).unwrap())
                 } else {
@@ -251,7 +252,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                 let bl = v.metadata.get_backlinks(&p);
                 let items: Vec<serde_json::Value> = bl.keys().map(|p| {
                     let display = v.metadata.get_display_name(p);
-                    serde_json::json!({"path": p.to_string_lossy(), "display": display})
+                    serde_json::json!({"path": p.to_slash_lossy(), "display": display})
                 }).collect();
                 json_response(200, &serde_json::to_string(&items).unwrap())
             }
@@ -322,7 +323,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                         let t = t.tag.trim_start_matches('#').to_lowercase();
                         t == needle || t.starts_with(&format!("{needle}/"))
                     }))
-                    .map(|(p, _)| p.to_string_lossy().to_string()).collect();
+                    .map(|(p, _)| p.to_slash_lossy().to_string()).collect();
                 out.sort();
                 json_response(200, &serde_json::to_string(&out).unwrap())
             }
@@ -332,7 +333,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                 let p = PathBuf::from(&file_path);
                 let mut resolved: Vec<serde_json::Value> = v.metadata.resolved_links.get(&p)
                     .map(|m| m.iter().map(|(dest, n)| serde_json::json!({
-                        "path": dest.to_string_lossy(),
+                        "path": dest.to_slash_lossy(),
                         "display": v.metadata.get_display_name(dest),
                         "count": n,
                     })).collect()).unwrap_or_default();
@@ -358,7 +359,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                     match v.rename_note(&PathBuf::from(&from), &PathBuf::from(&to)) {
                         Ok(()) => {
                             if let Ok(mut b) = crate::bookmarks::BookmarkStore::load(&vault_root) {
-                                if b.file_paths().iter().any(|p| p.to_string_lossy() == from) {
+                                if b.file_paths().iter().any(|p| p.to_slash_lossy() == from) {
                                     b.remove_file(&from);
                                     b.add_file(&to);
                                     let _ = b.save(&vault_root);
@@ -410,7 +411,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                     if let Ok(md) = std::fs::metadata(vault_root.join(&p)) {
                         let m = ms(md.modified()).unwrap_or(0);
                         let c = ms(md.created()).unwrap_or(m);
-                        map.insert(p.to_string_lossy().to_string(), serde_json::json!([m, c]));
+                        map.insert(p.to_slash_lossy().to_string(), serde_json::json!([m, c]));
                     }
                 }
                 json_response(200, &serde_json::Value::Object(map).to_string())
@@ -419,13 +420,13 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                 // Non-Markdown files (images, PDFs, ...) for resolving ![[embeds]]; dot-folders are skipped.
                 let mut out: Vec<String> = Vec::new();
                 let walker = walkdir::WalkDir::new(&vault_root).follow_links(false).into_iter()
-                    .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+                    .filter_entry(|e| e.depth() == 0 || !e.file_name().to_slash_lossy().starts_with('.'));
                 for entry in walker.flatten() {
                     if !entry.file_type().is_file() { continue; }
                     let p = entry.path();
                     if p.extension().and_then(|e| e.to_str()).map_or(false, |e| e.eq_ignore_ascii_case("md")) { continue; }
                     if let Ok(rel) = p.strip_prefix(&vault_root) {
-                        out.push(rel.to_string_lossy().replace('\\', "/"));
+                        out.push(rel.to_slash_lossy().replace('\\', "/"));
                     }
                     if out.len() >= 10000 { break; }
                 }
@@ -436,11 +437,11 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
             ("GET", "/api/canvases") => {
                 let mut out: Vec<String> = Vec::new();
                 let walker = walkdir::WalkDir::new(&vault_root).follow_links(false).into_iter()
-                    .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+                    .filter_entry(|e| e.depth() == 0 || !e.file_name().to_slash_lossy().starts_with('.'));
                 for entry in walker.flatten() {
                     let p = entry.path();
                     if entry.file_type().is_file() && p.extension().and_then(|e| e.to_str()) == Some("canvas") {
-                        if let Ok(rel) = p.strip_prefix(&vault_root) { out.push(rel.to_string_lossy().replace('\\', "/")); }
+                        if let Ok(rel) = p.strip_prefix(&vault_root) { out.push(rel.to_slash_lossy().replace('\\', "/")); }
                     }
                 }
                 out.sort();
@@ -464,7 +465,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                                     let mut rel_out = r.clone();
                                     if method == "POST" {
                                         // New canvas: never overwrite, pick "Name 1.canvas", "Name 2.canvas", ...
-                                        let stem = r.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
+                                        let stem = r.file_stem().map(|s| s.to_slash_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
                                         let mut n = 1;
                                         while target.exists() {
                                             rel_out = r.with_file_name(format!("{stem} {n}.canvas"));
@@ -478,7 +479,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                                         if let Some(parent) = target.parent() { let _ = std::fs::create_dir_all(parent); }
                                         let tmp = target.with_extension("canvas.tmp");
                                         match std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &target)) {
-                                            Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": rel_out.to_string_lossy().replace('\\', "/") }).to_string()),
+                                            Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": rel_out.to_slash_lossy().replace('\\', "/") }).to_string()),
                                             Err(e) => json_response(500, &serde_json::json!({ "error": e.to_string() }).to_string()),
                                         }
                                     }
@@ -495,7 +496,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                 // One row per note: front matter properties, tags (front matter + inline), links,
                 // backlinks, size and times. Bases filter/sort/group over this in the browser.
                 let v = vault.lock().unwrap();
-                let rel_of = |p: &std::path::Path| p.to_string_lossy().replace('\\', "/");
+                let rel_of = |p: &std::path::Path| p.to_slash_lossy().replace('\\', "/");
                 let mut back: HashMap<String, Vec<String>> = HashMap::new();
                 for (src, dests) in &v.metadata.resolved_links {
                     for d in dests.keys() { back.entry(rel_of(d)).or_default().push(rel_of(src)); }
@@ -575,9 +576,9 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
             ("GET", "/api/folders") => {
                 let mut out: Vec<String> = Vec::new();
                 let walker = walkdir::WalkDir::new(&vault_root).min_depth(1).follow_links(false).into_iter()
-                    .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.'));
+                    .filter_entry(|e| !e.file_name().to_slash_lossy().starts_with('.'));
                 for e in walker.flatten() {
-                    if e.file_type().is_dir() { if let Ok(r) = e.path().strip_prefix(&vault_root) { out.push(r.to_string_lossy().replace('\\', "/")); } }
+                    if e.file_type().is_dir() { if let Ok(r) = e.path().strip_prefix(&vault_root) { out.push(r.to_slash_lossy().replace('\\', "/")); } }
                 }
                 out.sort();
                 json_response(200, &serde_json::to_string(&out).unwrap())
@@ -585,11 +586,11 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
             ("POST", "/api/folder") => {
                 let rel = query.get("path").cloned().unwrap_or_default();
                 match safe_rel(rel.trim_end_matches('/')) {
-                    Some(r) if r.components().all(|c| !c.as_os_str().to_string_lossy().starts_with('.')) => {
+                    Some(r) if r.components().all(|c| !c.as_os_str().to_slash_lossy().starts_with('.')) => {
                         let full = vault_root.join(&r);
                         if full.exists() { json_response(409, "{\"error\":\"A file or folder with that name already exists\"}") }
                         else { match std::fs::create_dir_all(&full) {
-                            Ok(()) => json_response(200, &serde_json::json!({ "path": r.to_string_lossy().replace('\\', "/") }).to_string()),
+                            Ok(()) => json_response(200, &serde_json::json!({ "path": r.to_slash_lossy().replace('\\', "/") }).to_string()),
                             Err(e) => json_response(500, &serde_json::json!({ "error": e.to_string() }).to_string()),
                         } }
                     }
@@ -606,7 +607,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                         else {
                             let mut v = vault.lock().unwrap();
                             match move_folder(&mut v, &vault_root, &f, &t) {
-                                Ok(n) => json_response(200, &serde_json::json!({ "path": t.to_string_lossy().replace('\\', "/"), "moved": n }).to_string()),
+                                Ok(n) => json_response(200, &serde_json::json!({ "path": t.to_slash_lossy().replace('\\', "/"), "moved": n }).to_string()),
                                 Err(e) => json_response(500, &serde_json::json!({ "error": e.to_string() }).to_string()),
                             }
                         }
@@ -622,7 +623,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                         let notes: Vec<PathBuf> = v.get_markdown_files().into_iter().filter(|p| p.starts_with(&r)).collect();
                         let trash = vault_root.join(".trash");
                         let _ = std::fs::create_dir_all(&trash);
-                        let name = r.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "folder".into());
+                        let name = r.file_name().map(|n| n.to_slash_lossy().to_string()).unwrap_or_else(|| "folder".into());
                         let mut dest = trash.join(&name); let mut n = 1;
                         while dest.exists() { dest = trash.join(format!("{name} {n}")); n += 1; }
                         match std::fs::rename(vault_root.join(&r), &dest) {
@@ -662,7 +663,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                             } else {
                                 let out = r.with_extension("svg");
                                 match std::fs::write(vault_root.join(&out), svg) {
-                                    Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": out.to_string_lossy().replace('\\', "/") }).to_string()),
+                                    Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": out.to_slash_lossy().replace('\\', "/") }).to_string()),
                                     Err(e) => json_response(500, &serde_json::json!({ "error": e.to_string() }).to_string()),
                                 }
                             }
@@ -674,7 +675,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                                     let mut target = full.clone();
                                     let mut rel_out = r.clone();
                                     if method == "POST" {
-                                        let stem = r.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
+                                        let stem = r.file_stem().map(|s| s.to_slash_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
                                         let mut n = 1;
                                         while target.exists() { rel_out = r.with_file_name(format!("{stem} {n}.sketch")); target = vault_root.join(&rel_out); n += 1; }
                                     }
@@ -684,7 +685,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                                         if let Some(parent) = target.parent() { let _ = std::fs::create_dir_all(parent); }
                                         let tmp = target.with_extension("sketch.tmp");
                                         match std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &target)) {
-                                            Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": rel_out.to_string_lossy().replace('\\', "/") }).to_string()),
+                                            Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": rel_out.to_slash_lossy().replace('\\', "/") }).to_string()),
                                             Err(e) => json_response(500, &serde_json::json!({ "error": e.to_string() }).to_string()),
                                         }
                                     }
@@ -720,7 +721,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                                     let mut target = full.clone();
                                     let mut rel_out = r.clone();
                                     if method == "POST" {
-                                        let stem = r.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
+                                        let stem = r.file_stem().map(|s| s.to_slash_lossy().to_string()).unwrap_or_else(|| "Untitled".into());
                                         let mut n = 1;
                                         while target.exists() { rel_out = r.with_file_name(format!("{stem} {n}.base")); target = vault_root.join(&rel_out); n += 1; }
                                     }
@@ -730,7 +731,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                                         if let Some(parent) = target.parent() { let _ = std::fs::create_dir_all(parent); }
                                         let tmp = target.with_extension("base.tmp");
                                         match std::fs::write(&tmp, &yaml).and_then(|_| std::fs::rename(&tmp, &target)) {
-                                            Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": rel_out.to_string_lossy().replace('\\', "/") }).to_string()),
+                                            Ok(()) => json_response(200, &serde_json::json!({ "ok": true, "path": rel_out.to_slash_lossy().replace('\\', "/") }).to_string()),
                                             Err(e) => json_response(500, &serde_json::json!({ "error": e.to_string() }).to_string()),
                                         }
                                     }
@@ -950,7 +951,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
             ("GET", "/api/random") => {
                 let v = vault.lock().unwrap();
                 match v.random_note() {
-                    Some(p) => json_response(200, &serde_json::json!({"path": p.to_string_lossy()}).to_string()),
+                    Some(p) => json_response(200, &serde_json::json!({"path": p.to_slash_lossy()}).to_string()),
                     None => json_response(404, "{\"error\":\"vault is empty\"}"),
                 }
             }
@@ -979,7 +980,7 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                 let heading = query.get("heading").cloned().unwrap_or_default();
                 let mut v = vault.lock().unwrap();
                 match v.split_note(&PathBuf::from(&source), &heading) {
-                    Ok(p) => json_response(200, &serde_json::json!({"path": p.to_string_lossy()}).to_string()),
+                    Ok(p) => json_response(200, &serde_json::json!({"path": p.to_slash_lossy()}).to_string()),
                     Err(e) => json_response(400, &serde_json::json!({"error": e.to_string()}).to_string()),
                 }
             }
@@ -1142,7 +1143,7 @@ fn move_folder(v: &mut crate::vault::Vault, root: &std::path::Path, from: &std::
             // Canvases and the like can be in the index too: move their entry with them.
             if v.metadata.file_cache.contains_key(old) { v.metadata.rename_path(old, &new); }
             v.adapter.invalidate_cache(old);
-            others.push((old.to_string_lossy().replace('\\', "/"), new.to_string_lossy().replace('\\', "/")));
+            others.push((old.to_slash_lossy().replace('\\', "/"), new.to_slash_lossy().replace('\\', "/")));
         }
         moved += 1;
     }
@@ -1252,11 +1253,11 @@ fn data_is_none(text: &str) -> bool {
 fn list_files_with_ext(root: &std::path::Path, ext: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let walker = walkdir::WalkDir::new(root).follow_links(false).into_iter()
-        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'));
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_slash_lossy().starts_with('.'));
     for entry in walker.flatten() {
         let p = entry.path();
         if entry.file_type().is_file() && p.extension().and_then(|e| e.to_str()) == Some(ext) {
-            if let Ok(rel) = p.strip_prefix(root) { out.push(rel.to_string_lossy().replace('\\', "/")); }
+            if let Ok(rel) = p.strip_prefix(root) { out.push(rel.to_slash_lossy().replace('\\', "/")); }
         }
     }
     out.sort();
@@ -1270,7 +1271,7 @@ fn vault_display_name(root: &std::path::Path) -> String {
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(|n| n.trim().to_string()))
         .filter(|n| !n.is_empty());
-    custom.unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Vault".into()))
+    custom.unwrap_or_else(|| root.file_name().map(|n| n.to_slash_lossy().to_string()).unwrap_or_else(|| "Vault".into()))
 }
 
 fn make_sandbox(dir: &std::path::Path) -> std::io::Result<()> {

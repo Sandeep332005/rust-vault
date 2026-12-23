@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use crate::SlashPath;
 
 use regex::Regex;
 
@@ -117,7 +118,7 @@ pub fn publish_site(
     for rel_path in metadata.file_cache.keys() {
         if rel_path.extension().is_some_and(|e| e == "md") {
             urls.push(format!("  <url><loc>/{}</loc></url>",
-                rel_path.with_extension("html").to_string_lossy()));
+                rel_path.with_extension("html").to_slash_lossy()));
         }
     }
     let sitemap = format!(
@@ -186,7 +187,7 @@ fn convert_wikilinks(
             let display_text = display.unwrap_or_else(|| path_part.clone());
 
             if let Some(dest) = lookup.resolve_first(&path_part) {
-                let mut href = dest.with_extension("html").to_string_lossy().to_string();
+                let mut href = dest.with_extension("html").to_slash_lossy().to_string();
                 if let Some(heading) = &subpath {
                     let anchor = heading.to_lowercase().replace(' ', "-");
                     href = format!("{href}#{anchor}");
@@ -255,9 +256,9 @@ fn render_backlinks(metadata: &MetadataCache, target: &Path) -> String {
     let mut bl: Vec<_> = backlinks.keys().collect();
     bl.sort();
     for src in bl {
-        let href = src.with_extension("html").to_string_lossy().to_string();
+        let href = src.with_extension("html").to_slash_lossy().to_string();
         let name = src.file_stem()
-            .map(|s| s.to_string_lossy().to_string())
+            .map(|s| s.to_slash_lossy().to_string())
             .unwrap_or_default();
         html.push_str(&format!("<li><a href=\"{href}\">{name}</a></li>"));
     }
@@ -273,9 +274,9 @@ fn generate_index(metadata: &MetadataCache, out_dir: &Path) -> crate::error::Res
 
     let mut list = String::new();
     for path in &paths {
-        let href = path.with_extension("html").to_string_lossy().to_string();
+        let href = path.with_extension("html").to_slash_lossy().to_string();
         let name = path.file_stem()
-            .map(|s| s.to_string_lossy().to_string())
+            .map(|s| s.to_slash_lossy().to_string())
             .unwrap_or_default();
         let folder = path.parent()
             .filter(|p| p != &Path::new(""))
@@ -328,9 +329,9 @@ fn generate_tag_pages(metadata: &MetadataCache, out_dir: &Path) -> crate::error:
             files.sort();
             files.dedup();
             for f in &files {
-                let href = f.with_extension("html").to_string_lossy().to_string();
+                let href = f.with_extension("html").to_slash_lossy().to_string();
                 let name = f.file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
+                    .map(|s| s.to_slash_lossy().to_string())
                     .unwrap_or_default();
                 list.push_str(&format!("<li><a href=\"{href}\">{name}</a></li>"));
             }

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use crate::SlashPath;
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -179,14 +180,14 @@ impl FileLookup {
 
     pub fn add(&mut self, path: PathBuf) {
         let name = path.file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
+            .map(|n| n.to_slash_lossy().to_lowercase())
             .unwrap_or_default();
         self.map.entry(name).or_default().push(path);
     }
 
     pub fn remove(&mut self, path: &Path) {
         let name = path.file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
+            .map(|n| n.to_slash_lossy().to_lowercase())
             .unwrap_or_default();
         if let Some(entries) = self.map.get_mut(&name) {
             entries.retain(|p| p != path);
@@ -204,7 +205,7 @@ impl FileLookup {
         let lower = linktext.to_lowercase();
         let basename = Path::new(&lower)
             .file_name()
-            .map(|n| n.to_string_lossy().to_string())
+            .map(|n| n.to_slash_lossy().to_string())
             .unwrap_or(lower.clone());
 
         if let Some(files) = self.map.get(&basename) {
@@ -235,7 +236,7 @@ impl FileLookup {
         if matches.is_empty() {
             return None;
         }
-        matches.sort_by_key(|p| p.to_string_lossy().len());
+        matches.sort_by_key(|p| p.to_slash_lossy().len());
         Some(matches.remove(0))
     }
 }
@@ -255,40 +256,40 @@ pub fn file_to_linktext(
         LinkFormat::Shortest => {
             let basename = if is_md {
                 target.file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
+                    .map(|s| s.to_slash_lossy().to_string())
                     .unwrap_or_default()
             } else {
                 target.file_name()
-                    .map(|s| s.to_string_lossy().to_string())
+                    .map(|s| s.to_slash_lossy().to_string())
                     .unwrap_or_default()
             };
             let matches = lookup.resolve(&basename);
             if matches.len() <= 1 {
                 basename
             } else if is_md {
-                target.with_extension("").to_string_lossy().to_string()
+                target.with_extension("").to_slash_lossy().to_string()
             } else {
-                target.to_string_lossy().to_string()
+                target.to_slash_lossy().to_string()
             }
         }
         LinkFormat::Relative => {
             pathdiff::diff_paths(target, source.parent().unwrap_or(Path::new("")))
                 .unwrap_or_else(|| target.to_path_buf())
-                .to_string_lossy()
+                .to_slash_lossy()
                 .to_string()
         }
         LinkFormat::Absolute => {
             if is_md {
-                target.with_extension("").to_string_lossy().to_string()
+                target.with_extension("").to_slash_lossy().to_string()
             } else {
-                target.to_string_lossy().to_string()
+                target.to_slash_lossy().to_string()
             }
         }
     };
 
     if use_markdown_links {
         let display = target.file_stem()
-            .map(|s| s.to_string_lossy().to_string())
+            .map(|s| s.to_slash_lossy().to_string())
             .unwrap_or_default();
         let encoded = linktext.replace(' ', "%20");
         format!("[{display}]({encoded})")

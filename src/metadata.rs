@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use crate::SlashPath;
 
 use crate::frontmatter::{self, Frontmatter};
 use crate::links::{self, FileLookup, WikiLink, InlineTag, MarkdownLink};
@@ -199,7 +200,7 @@ impl MetadataCache {
             }
         }
         path.file_stem()
-            .map(|s| s.to_string_lossy().to_string())
+            .map(|s| s.to_slash_lossy().to_string())
             .unwrap_or_default()
     }
 

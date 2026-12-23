@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use crate::SlashPath;
 
 use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
@@ -34,12 +35,12 @@ impl SearchEngine {
 
     pub fn index_file(&self, writer: &IndexWriter, path: &Path, content: &str, tags: &[String]) {
         let filename = path.file_name()
-            .map(|n| n.to_string_lossy().to_string())
+            .map(|n| n.to_slash_lossy().to_string())
             .unwrap_or_default();
         let tags_str = tags.join(" ");
 
         writer.add_document(doc!(
-            self.f_path => path.to_string_lossy().to_string(),
+            self.f_path => path.to_slash_lossy().to_string(),
             self.f_filename => filename,
             self.f_content => content,
             self.f_tags => tags_str,

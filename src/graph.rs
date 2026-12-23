@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use crate::SlashPath;
 
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::dot::{Dot, Config};
@@ -49,9 +50,9 @@ impl VaultGraph {
             .map(|i| {
                 let path = &self.graph[i];
                 serde_json::json!({
-                    "id": path.to_string_lossy(),
+                    "id": path.to_slash_lossy(),
                     "label": path.file_stem()
-                        .map(|s| s.to_string_lossy().to_string())
+                        .map(|s| s.to_slash_lossy().to_string())
                         .unwrap_or_default(),
                 })
             })
@@ -62,8 +63,8 @@ impl VaultGraph {
                 let (src, tgt) = self.graph.edge_endpoints(e)?;
                 let weight = self.graph[e];
                 Some(serde_json::json!({
-                    "source": self.graph[src].to_string_lossy(),
-                    "target": self.graph[tgt].to_string_lossy(),
+                    "source": self.graph[src].to_slash_lossy(),
+                    "target": self.graph[tgt].to_slash_lossy(),
                     "weight": weight,
                 }))
             })
