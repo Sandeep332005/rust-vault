@@ -4,13 +4,13 @@ Every test is written in Rust.
 
 ```sh
 tests/run.sh              # everything: Rust unit tests, then the browser suites
-tests/run.sh web_bases    # only one browser suite file (web_core, web_bases, web_workspace, web_features)
+tests/run.sh web_bases    # only one browser suite file (web_core, web_bases, web_workspace, web_features, web_plugins)
 ```
 
 | Layer | Where | What it covers |
 | --- | --- | --- |
 | Rust unit tests | `src/**` (`cargo test --lib`) | parsing, links, metadata, vault operations, git sync, the Live Preview parser (`src/live_parse.rs`), the coverage ledger and the website generator |
-| Browser suites | `tests/web_*.rs` | the real page in headless Chrome, driven over the DevTools protocol, against a real server: tabs, folders, menus, bases, maps, graph, sketches, GitHub sync, vaults, sandbox, Live Preview and slash commands |
+| Browser suites | `tests/web_*.rs` | the real page in headless Chrome, driven over the DevTools protocol, against a real server: tabs, folders, menus, bases, maps, graph, sketches, GitHub sync, vaults, sandbox, Live Preview, slash commands, and the core plugins in `web_plugins.rs` (unique notes, footnotes, format converter, audio recorder, page preview, web viewer, slides, workspaces) |
 
 Each browser suite starts the release binary on a free port with a fresh copy of `tests/fixtures/vault`
 (a small demo vault), so suites can create, move and delete files freely. The map suite adds

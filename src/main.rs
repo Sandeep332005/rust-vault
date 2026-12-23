@@ -199,6 +199,22 @@ enum Commands {
         action: SyncAction,
     },
 
+    /// Convert Markdown from other apps (Roam, Bear, HTML) into Rust Vault's forms
+    Convert {
+        /// Rules to use, separated by commas (default: all of them; see --list)
+        #[arg(long, default_value = "")]
+        rules: String,
+        /// Convert only this note
+        #[arg(long)]
+        note: Option<String>,
+        /// Write the changes; without it, only report what would change
+        #[arg(long)]
+        apply: bool,
+        /// List the rules and exit
+        #[arg(long)]
+        list: bool,
+    },
+
     /// Generate docs/coverage.svg and docs/coverage.md from the Rust ledger
     Coverage {
         /// Docs directory to write into
@@ -822,6 +838,34 @@ fn main() -> anyhow::Result<()> {
             let tgt = PathBuf::from(&target);
             vault.merge_notes(&src, &tgt)?;
             println!("Merged {source} → {target} (source trashed)");
+        }
+
+        Commands::Convert { rules, note, apply, list } => {
+            if list {
+                for r in rust_vault::convert::RULES {
+                    println!("{:16} {}   {}", r.id, r.label, r.example);
+                }
+                return Ok(());
+            }
+            let ids = rust_vault::convert::parse_rules(&rules);
+            if !rules.trim().is_empty() && ids.is_empty() {
+                anyhow::bail!("no known rules in \"{rules}\" (see --list)");
+            }
+            let mut vault = Vault::open(vault_path)?;
+            let changes = rust_vault::convert::convert_vault(&mut vault, &ids, note.as_deref(), apply)?;
+            for c in &changes {
+                println!("{:5}  {}", c.changes, c.path);
+            }
+            let total: usize = changes.iter().map(|c| c.changes).sum();
+            let n = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
+            let what = format!("{} in {}", n(total, "change", "changes"), n(changes.len(), "note", "notes"));
+            if total == 0 {
+                println!("Nothing to convert.");
+            } else if apply {
+                println!("Converted {what}. Earlier versions are in .vault-history.");
+            } else {
+                println!("{what} would be made. Run again with --apply to write them.");
+            }
         }
 
         Commands::Split { path, heading } => {

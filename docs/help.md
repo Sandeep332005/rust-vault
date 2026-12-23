@@ -60,6 +60,26 @@ Every note opens in a tab. Drag tabs to reorder them, or onto the other pane to 
 
 Sync keeps the vault in a git repository. The icon at the right of the status bar shows whether the vault is set up and whether there are changes not yet snapshotted; the Sync view takes snapshots and pushes or pulls when a remote is configured.
 
+## Writing tools {#writing}
+
+**Unique note creator.** *Create new unique note* in the command palette makes a note named after the current time, such as `202612231507`. Settings → Unique note creator sets the name format (tokens like `YYYYMMDDHHmm`), the folder and a template.
+
+**Footnotes.** Write `[^1]` in the text and `[^1]: the note` below it, or `^[a short note]` inline. The Footnotes tab in the right sidebar lists them in reading order; click one to jump to its text, or a ↩ to jump to where it is cited.
+
+**Audio recorder.** The microphone button in the note's header starts recording; Stop saves the recording as an attachment and embeds it in the note as `![[Recording ….webm]]`. The browser asks before it lets Rust Vault use the microphone.
+
+**Format converter.** *Format converter* in the command palette rewrites Markdown written in other apps: Roam and Bear highlights, Roam tasks and page tags, Bear multi-word tags, HTML `<mark>` highlights and Markdown links to notes. **Check** shows what would change before anything is written, and each changed note is saved to File recovery first. In a terminal, `rust-vault convert` does the same; add `--apply` to write the changes.
+
+## Previews, web pages and slides {#views}
+
+**Page preview.** Hold ⌘ (Ctrl on Windows and Linux) and hover a link to read that note in a popover. It works in the editor, reading view, backlinks, search and tab headers. Settings → Page preview can turn off the need for ⌘.
+
+**Web viewer.** *Open web viewer* opens a web page in a tab with back, forward and reload buttons. Turn on *Open external links in Web viewer* in its settings to open links there. Some sites refuse to be shown inside another page; open those in your browser with the button at the top right.
+
+**Slides.** Separate the parts of a note with lines holding only `---`, then choose *Start presentation* from the note's **…** menu or the command palette. The arrow keys move between slides and Esc ends the presentation.
+
+**Workspaces.** A workspace remembers your open tabs, the split pane and the sidebars. Save and load workspaces with the Workspaces button at the bottom of the left sidebar or from the command palette. They are kept in `.rust-vault/workspaces.json` inside the vault.
+
 ## Settings and plugins {#settings}
 
 Open Settings from the gear at the bottom of the left sidebar. Appearance sets the light or dark scheme, the accent colour, the interface style (Crimson or Classic), the fonts and where they come from. Core plugins turns features such as Daily notes, Templates, Slash commands and Sync on or off.

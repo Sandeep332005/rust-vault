@@ -19,7 +19,7 @@ if [ -n "$ONLY" ]; then
   cargo test --test "$ONLY" -- --test-threads=1
 else
   echo "Browser integration suites (headless Chrome via Rust CDP)"
-  for t in web_core web_bases web_workspace web_features; do
+  for t in web_core web_bases web_workspace web_features web_plugins; do
     echo "→ $t"
     cargo test --test "$t" -- --test-threads=1
   done

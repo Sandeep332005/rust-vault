@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn site_renders_live_coverage_counts_and_sections() {
         let html = render_site_html();
-        assert!(html.contains("22/30 Obsidian core plugins"));
+        assert!(html.contains("30/30 Obsidian core plugins"));
         assert!(html.contains("id=\"size\""));
         assert!(html.contains("id=\"features\""));
         assert!(html.contains("id=\"cli\""));

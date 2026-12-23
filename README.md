@@ -13,9 +13,9 @@ On macOS, Windows, Linux and Android.
 [![tests](https://img.shields.io/github/actions/workflow/status/Sandeep332005/rust-vault/ci.yml?branch=main&style=flat-square&label=tests&logo=githubactions&logoColor=white)](https://github.com/Sandeep332005/rust-vault/actions/workflows/ci.yml)
 [![Rust 2024](https://img.shields.io/badge/Rust-2024_edition-7B0015?style=flat-square&logo=rust&logoColor=white)](https://doc.rust-lang.org/edition-guide/rust-2024/)
 [![50x smaller than Obsidian](https://img.shields.io/badge/50%C3%97_smaller-10_MB_vs_526_MB-7B0015?style=flat-square&logo=apple&logoColor=white)](#benchmark)
-[![Obsidian core plugins covered](https://img.shields.io/badge/core_plugins-22_%2F_30-7B0015?style=flat-square&logo=markdown&logoColor=white)](#coverage)
+[![Obsidian core plugins covered](https://img.shields.io/badge/core_plugins-30_%2F_30-7B0015?style=flat-square&logo=markdown&logoColor=white)](#coverage)
 [![no account](https://img.shields.io/badge/account-not_needed-2F6B3B?style=flat-square&logo=shield&logoColor=white)](#why-rust-vault)
-[![checks](https://img.shields.io/badge/checks-60_Rust_%C2%B7_226_in_Chrome-555?style=flat-square&logo=checkmarx&logoColor=white)](tests/README.md)
+[![checks](https://img.shields.io/badge/checks-82_Rust_%C2%B7_315_in_Chrome-555?style=flat-square&logo=checkmarx&logoColor=white)](tests/README.md)
 [![MIT license](https://img.shields.io/github/license/Sandeep332005/rust-vault?style=flat-square&color=7B0015)](LICENSE)
 [![stars](https://img.shields.io/github/stars/Sandeep332005/rust-vault?style=flat-square&logo=github&color=7B0015)](https://github.com/Sandeep332005/rust-vault/stargazers)
 
@@ -44,21 +44,13 @@ Rust Vault is an independent project, not affiliated with it.</sub>
 
 ## Coverage
 
-<a href="docs/coverage.md"><img src="docs/coverage.svg" alt="Obsidian core plugins covered: 22 of 30. Writing 5 of 9, Finding notes 6 of 8, Links and structure 6 of 6, Boards and views 2 of 4, Keeping and sharing 3 of 3" width="100%"></a>
+<a href="docs/coverage.md"><img src="docs/coverage.svg" alt="Obsidian core plugins covered: 30 of 30. Writing 9 of 9, Finding notes 8 of 8, Links and structure 6 of 6, Boards and views 4 of 4, Keeping and sharing 3 of 3" width="100%"></a>
 
 The [ledger](docs/coverage.md) goes through Obsidian's 30 core plugins one by one. A plugin counts only when
 Rust Vault has a working equivalent you can use today. Two work differently on purpose: **Sync** is git to
 your own GitHub repository rather than a hosted service, and **Publish** builds a static site you can host
-anywhere.
-
-<details>
-<summary><b>8 not built yet</b> · Audio recorder, Footnotes view, Format converter, Page preview, Slides, Unique note creator, Web viewer, Workspaces</summary>
-
-<br>
-
-Each one is listed with what exists today in [docs/coverage.md](docs/coverage.md). Pull requests are welcome.
-
-</details>
+anywhere. One has a limit the browser sets: the **Web viewer** shows a page inside a tab, so sites that refuse
+to be embedded open in your browser instead.
 
 ## Community
 
@@ -169,6 +161,10 @@ or open `/help` for the built-in guide (works offline).
 | 🏷️ **Properties & tags** | YAML front matter edited in place, only the changed key is rewritten |
 | 🗓️ **Daily notes & templates** | one click for today's note, templates with `{{title}}` and `{{date}}` |
 | 🔄 **GitHub sync** | a five-step guide links the vault to your own GitHub repository, then commit, pull and push on a schedule or with one button |
+| 🎞️ **Slides & page preview** | present a note split by `---`; hover a link with <kbd>⌘</kbd> to read that note in a popover |
+| 🧭 **Workspaces & web viewer** | save and load named layouts of tabs and panes; open web pages in a tab |
+| 🎙️ **Audio & footnotes** | record from the microphone straight into an embedded attachment; a side panel of every footnote |
+| 🔁 **Format converter** | bring notes over from Roam, Bear or HTML exports: highlights, tasks, tags and links rewritten, after a check that shows each change |
 | 🎨 **Two looks** | *Crimson* (the default) and *Classic*, light and dark, bundled fonts, accent colour |
 | 🧪 **Sandbox vault** | throwaway example notes for trying anything safely |
 
@@ -183,9 +179,10 @@ rust-vault --vault ~/Notes orphans            # notes nothing links to
 rust-vault --vault ~/Notes rename Old.md New.md   # rename and rewrite every link
 rust-vault --vault ~/Notes publish            # a static site with sitemap, 404 and robots.txt
 rust-vault --vault ~/Notes sync full          # git snapshot + pull + push
+rust-vault --vault ~/Notes convert            # what Roam/Bear/HTML syntax would change (--apply writes it)
 ```
 
-`rust-vault --help` lists all 31 commands.
+`rust-vault --help` lists all 35 commands.
 
 ## How it's built
 
@@ -211,9 +208,10 @@ tests/          test runner, demo vault fixtures, browser suites (Rust, headless
 - **Rust** for the engine: parsing, indexing, graph, search, file operations, and the Live Preview
   parser, which runs in the editor as WebAssembly (`src/live_parse.rs`, built by `crates/rv-live`).
 - **No framework** in the page: plain JavaScript, so it's fast to load and easy to read.
-- **Tested like a user would use it, in Rust:** 226 checks in 15 suites drive the real page in headless
+- **Tested like a user would use it, in Rust:** 315 checks in 17 suites drive the real page in headless
   Chrome against a real server (tabs, drag and drop, menus, bases, maps, graph, sketches, GitHub sync,
-  vaults, sandbox, Live Preview) on a fresh copy of a demo vault, plus 60 Rust unit tests.
+  vaults, sandbox, Live Preview, slides, workspaces, audio recording) on a fresh copy of a demo vault, plus
+  82 Rust unit tests.
 
 ```sh
 tests/run.sh          # Rust unit tests + browser suites in headless Chrome

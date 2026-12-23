@@ -464,6 +464,9 @@ impl TestEnv {
                 "--disable-gpu",
                 "--disable-dev-shm-usage",
                 "--window-size=1440,900",
+                // A stand-in microphone for the Audio recorder test, allowed without a prompt.
+                "--use-fake-ui-for-media-stream",
+                "--use-fake-device-for-media-stream",
                 "--remote-debugging-port=0",
                 &format!("--user-data-dir={}", profile_dir.display()),
                 "about:blank",

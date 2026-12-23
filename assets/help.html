@@ -23,7 +23,7 @@ table{border-collapse:collapse;width:100%;font:14px/1.4 "Space Grotesk",system-u
 </style></head><body>
 <header>__LOGO__<b>Rust Vault Help</b><span>Built into the app: works offline</span></header>
 <div class="wrap"><nav>
-<a href="#start">Getting started</a><a href="#vaults">Vaults and the sandbox</a><a href="#notes">Notes and editing</a><a href="#links">Links, backlinks and graph</a><a href="#properties">Properties and tags</a><a href="#bases">Bases</a><a href="#canvas">Canvas</a><a href="#panes">Tabs and panes</a><a href="#search">Search and navigation</a><a href="#sync">Sync</a><a href="#settings">Settings and plugins</a><a href="#keys">Keyboard shortcuts</a>
+<a href="#start">Getting started</a><a href="#vaults">Vaults and the sandbox</a><a href="#notes">Notes and editing</a><a href="#links">Links, backlinks and graph</a><a href="#properties">Properties and tags</a><a href="#bases">Bases</a><a href="#canvas">Canvas</a><a href="#panes">Tabs and panes</a><a href="#search">Search and navigation</a><a href="#sync">Sync</a><a href="#writing">Writing tools</a><a href="#views">Previews, web pages and slides</a><a href="#settings">Settings and plugins</a><a href="#keys">Keyboard shortcuts</a>
 </nav><main>
 <h1 id="start">Getting started</h1>
 <p class="lead">Rust Vault keeps your notes as plain Markdown files in a folder on your computer, called a vault. Everything you see here is read from and written to those files.</p>
@@ -60,6 +60,16 @@ table{border-collapse:collapse;width:100%;font:14px/1.4 "Space Grotesk",system-u
 <p><code>⌘O</code> opens Go to file; <code>⌘P</code> opens the command palette. The Search tab in the left sidebar searches the text of every note, and Saved keeps your bookmarks.</p>
 <h2 id="sync">Sync</h2>
 <p>Sync keeps the vault in a git repository. The icon at the right of the status bar shows whether the vault is set up and whether there are changes not yet snapshotted; the Sync view takes snapshots and pushes or pulls when a remote is configured.</p>
+<h2 id="writing">Writing tools</h2>
+<p><strong>Unique note creator.</strong> <em>Create new unique note</em> in the command palette makes a note named after the current time, such as <code>202612231507</code>. Settings → Unique note creator sets the name format (tokens like <code>YYYYMMDDHHmm</code>), the folder and a template.</p>
+<p><strong>Footnotes.</strong> Write <code>[^1]</code> in the text and <code>[^1]: the note</code> below it, or <code>^[a short note]</code> inline. The Footnotes tab in the right sidebar lists them in reading order; click one to jump to its text, or a ↩ to jump to where it is cited.</p>
+<p><strong>Audio recorder.</strong> The microphone button in the note's header starts recording; Stop saves the recording as an attachment and embeds it in the note as <code>![[Recording ….webm]]</code>. The browser asks before it lets Rust Vault use the microphone.</p>
+<p><strong>Format converter.</strong> <em>Format converter</em> in the command palette rewrites Markdown written in other apps: Roam and Bear highlights, Roam tasks and page tags, Bear multi-word tags, HTML <code>&lt;mark&gt;</code> highlights and Markdown links to notes. <strong>Check</strong> shows what would change before anything is written, and each changed note is saved to File recovery first. In a terminal, <code>rust-vault convert</code> does the same; add <code>--apply</code> to write the changes.</p>
+<h2 id="views">Previews, web pages and slides</h2>
+<p><strong>Page preview.</strong> Hold ⌘ (Ctrl on Windows and Linux) and hover a link to read that note in a popover. It works in the editor, reading view, backlinks, search and tab headers. Settings → Page preview can turn off the need for ⌘.</p>
+<p><strong>Web viewer.</strong> <em>Open web viewer</em> opens a web page in a tab with back, forward and reload buttons. Turn on <em>Open external links in Web viewer</em> in its settings to open links there. Some sites refuse to be shown inside another page; open those in your browser with the button at the top right.</p>
+<p><strong>Slides.</strong> Separate the parts of a note with lines holding only <code>---</code>, then choose <em>Start presentation</em> from the note's <strong>…</strong> menu or the command palette. The arrow keys move between slides and Esc ends the presentation.</p>
+<p><strong>Workspaces.</strong> A workspace remembers your open tabs, the split pane and the sidebars. Save and load workspaces with the Workspaces button at the bottom of the left sidebar or from the command palette. They are kept in <code>.rust-vault/workspaces.json</code> inside the vault.</p>
 <h2 id="settings">Settings and plugins</h2>
 <p>Open Settings from the gear at the bottom of the left sidebar. Appearance sets the light or dark scheme, the accent colour, the interface style (Crimson or Classic), the fonts and where they come from. Core plugins turns features such as Daily notes, Templates, Slash commands and Sync on or off.</p>
 <h2 id="keys">Keyboard shortcuts</h2>

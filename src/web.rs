@@ -984,6 +984,81 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                     Err(e) => json_response(400, &serde_json::json!({"error": e.to_string()}).to_string()),
                 }
             }
+            // ---- Core plugins: Footnotes view, Slides, Format converter, Workspaces,
+            // Unique note creator, Audio recorder ----
+            ("POST", "/api/footnotes") => json_response(200, &serde_json::to_string(&crate::footnotes::list(&body)).unwrap()),
+            ("GET", "/api/slides") => {
+                let file_path = query.get("path").cloned().unwrap_or_default();
+                let mut v = vault.lock().unwrap();
+                match v.read_note(&PathBuf::from(&file_path)) {
+                    Ok(content) => json_response(200, &serde_json::json!({"slides": crate::slides::render(&content)}).to_string()),
+                    Err(e) => json_response(404, &serde_json::json!({"error": e.to_string()}).to_string()),
+                }
+            }
+            ("GET", "/api/convert/rules") => {
+                let rules: Vec<serde_json::Value> = crate::convert::RULES.iter()
+                    .map(|r| serde_json::json!({"id": r.id, "label": r.label, "example": r.example})).collect();
+                json_response(200, &serde_json::Value::Array(rules).to_string())
+            }
+            ("POST", "/api/convert") => {
+                let rules = crate::convert::parse_rules(query.get("rules").map(String::as_str).unwrap_or(""));
+                let apply = query.get("apply").is_some_and(|a| a == "1");
+                let only = query.get("path").filter(|p| !p.is_empty()).cloned();
+                if query.get("rules").is_some_and(|r| !r.trim().is_empty()) && rules.is_empty() {
+                    json_response(400, "{\"error\":\"no known conversion rules were chosen\"}")
+                } else {
+                    let mut v = vault.lock().unwrap();
+                    match crate::convert::convert_vault(&mut v, &rules, only.as_deref(), apply) {
+                        Ok(files) => {
+                            let total: usize = files.iter().map(|f| f.changes).sum();
+                            json_response(200, &serde_json::json!({"files": files, "total": total, "applied": apply}).to_string())
+                        }
+                        Err(e) => json_response(500, &serde_json::json!({"error": e.to_string()}).to_string()),
+                    }
+                }
+            }
+            ("GET", "/api/workspaces") => json_response(200, &crate::workspaces::load(&vault_root).to_string()),
+            ("POST", "/api/workspaces") | ("DELETE", "/api/workspaces") | ("POST", "/api/workspaces/rename") | ("POST", "/api/workspaces/active") => {
+                let q = |k: &str| query.get(k).cloned().unwrap_or_default();
+                let r = match (method.as_str(), clean_path) {
+                    ("POST", "/api/workspaces") => crate::workspaces::save(&vault_root, &q("name"), &body),
+                    ("DELETE", _) => crate::workspaces::delete(&vault_root, &q("name")),
+                    (_, "/api/workspaces/rename") => crate::workspaces::rename(&vault_root, &q("old"), &q("new")),
+                    _ => crate::workspaces::set_active(&vault_root, &q("name")),
+                };
+                match r {
+                    Ok(v) => json_response(200, &v.to_string()),
+                    Err(e) => json_response(400, &serde_json::json!({"error": e}).to_string()),
+                }
+            }
+            ("POST", "/api/unique-note") => {
+                let folder = query.get("folder").map(|f| f.trim_matches('/').to_string()).unwrap_or_default();
+                match crate::unique::LocalTime::parse(query.get("t").map(String::as_str).unwrap_or("")) {
+                    None => json_response(400, "{\"error\":\"invalid time\"}"),
+                    Some(t) => {
+                        let name = crate::unique::file_name(query.get("format").map(String::as_str).unwrap_or(""), &t);
+                        let rel = if folder.is_empty() { format!("{name}.md") } else { format!("{folder}/{name}.md") };
+                        match safe_rel(&rel) {
+                            None => json_response(400, "{\"error\":\"invalid path\"}"),
+                            Some(p) => {
+                                if !folder.is_empty() { let _ = std::fs::create_dir_all(vault_root.join(&folder)); }
+                                let mut v = vault.lock().unwrap();
+                                match v.create_note(&p, &body) {
+                                    Ok(actual) => json_response(200, &serde_json::json!({"path": actual.to_slash_lossy()}).to_string()),
+                                    Err(e) => json_response(500, &serde_json::json!({"error": e.to_string()}).to_string()),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ("POST", "/api/attachment") => {
+                let rel = query.get("path").cloned().unwrap_or_default();
+                match crate::unique::save_attachment(&vault_root, &rel, &req.body_bytes) {
+                    Ok(p) => json_response(200, &serde_json::json!({"path": p}).to_string()),
+                    Err(e) => json_response(400, &serde_json::json!({"error": e}).to_string()),
+                }
+            }
             ("GET", p) if p.starts_with("/vault/") => {
                 let rel = p.trim_start_matches("/vault/");
                 let file_path = match safe_rel(rel) {
@@ -1002,6 +1077,11 @@ pub fn start_server_opts(mut vault_root: PathBuf, port: u16, open: bool) -> crat
                             Some("mp3") => "audio/mpeg",
                             Some("mp4") => "video/mp4",
                             Some("wav") => "audio/wav",
+                            Some("webm") => "audio/webm",
+                            Some("ogg") => "audio/ogg",
+                            Some("m4a") => "audio/mp4",
+                            Some("flac") => "audio/flac",
+                            Some("mov") => "video/quicktime",
                             _ => "application/octet-stream",
                         };
                         let header = format!(
@@ -1037,6 +1117,8 @@ struct HttpRequest {
     query: HashMap<String, String>,
     headers: HashMap<String, String>,
     body: String,
+    /// The body as sent, for binary uploads (recordings).
+    body_bytes: Vec<u8>,
 }
 
 const MAX_BODY: usize = 64 * 1024 * 1024;
@@ -1087,6 +1169,7 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<HttpRequest> {
         query,
         headers,
         body: String::from_utf8_lossy(&body).to_string(),
+        body_bytes: body,
     })
 }
 
@@ -6267,7 +6350,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
 
   // ---------- Core plugins ----------
   var RV_PLUGINS = [
-    ['audio-recorder', 'Audio recorder', 'Record audio and save it as an attachment.', false],
+    ['audio-recorder', 'Audio recorder', 'Record audio and save it as an attachment.', true, 'audio-recorder'],
     ['backlinks', 'Backlinks', 'Show the notes that link to the active note.', true, 'backlinks'],
     ['bases', 'Bases', 'Browse notes as database-style tables and views.', true],
     ['bookmarks', 'Bookmarks', 'Keep favourite notes, searches and headings one click away.', true],
@@ -6276,7 +6359,8 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     ['daily-notes', 'Daily notes', 'Open or create a note for today.', true, 'daily-notes'],
     ['file-recovery', 'File recovery', 'Keep periodic snapshots of your notes so you can roll back.', true, 'file-recovery'],
     ['file-explorer', 'Files', 'Browse and organise the vault in the sidebar.', true],
-    ['footnotes', 'Footnotes view', 'List the footnotes of the active note.', false],
+    ['footnotes', 'Footnotes view', 'List the footnotes of the active note.', true],
+    ['format-converter', 'Format converter', 'Convert Markdown from other apps into the forms Rust Vault reads.', true, 'format-converter'],
     ['graph', 'Graph view', 'Show how your notes connect.', true],
     ['note-composer', 'Note composer', 'Merge notes together, or extract a section into a new note.', true, 'note-composer'],
     ['outgoing-links', 'Outgoing links', 'Show the links leaving the active note.', true],
@@ -6288,14 +6372,14 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     ['random-note', 'Random note', 'Open a random note from the vault.', false],
     ['search', 'Search', 'Search across every note in the vault.', true],
     ['slash-commands', 'Slash commands', 'Run commands by typing "/" in the editor.', false],
-    ['slides', 'Slides', 'Present a note as slides split by ---.', false],
+    ['slides', 'Slides', 'Present a note as slides split by ---.', true],
     ['sync', 'Sync', 'Keep the vault in sync across devices.', true, 'sync'],
     ['tags', 'Tags view', 'List every tag in the vault with counts.', true],
     ['templates', 'Templates', 'Insert snippets from a templates folder.', true, 'templates'],
-    ['unique-note', 'Unique note creator', 'Create notes with a timestamp-based name.', false],
-    ['web-viewer', 'Web viewer', 'Open external links in a tab.', false],
+    ['unique-note', 'Unique note creator', 'Create notes with a timestamp-based name.', true, 'unique-note'],
+    ['web-viewer', 'Web viewer', 'Open web pages in a tab.', true, 'web-viewer'],
     ['word-count', 'Word count', 'Show word and character counts in the status bar.', true],
-    ['workspaces', 'Workspaces', 'Save and restore pane layouts.', false],
+    ['workspaces', 'Workspaces', 'Save and restore pane layouts.', true, 'workspaces'],
   ];
   var rvPluginOn = id => { const v = rvSettings.plugins[id]; return v === undefined ? (RV_PLUGINS.find(p => p[0] === id) || [])[3] !== false : !!v; };
 
@@ -6508,7 +6592,7 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     { id: 'page-preview', plugin: true, name: 'Page preview', icon: 'preview', sections: () => [
       sec(null, [row('Require ⌘ to trigger page preview on hover', 'Hover with ⌘ held to preview a link.', () => ctlToggle('previewRequireMod'))]),
       sec('Show previews in', [
-        ['editor', 'Editor'], ['preview', 'Reading view'], ['backlinks', 'Backlinks'], ['graph', 'Graph view'], ['search', 'Search'], ['tabs', 'Tab headers'],
+        ['editor', 'Editor'], ['preview', 'Reading view'], ['backlinks', 'Backlinks'], ['search', 'Search'], ['tabs', 'Tab headers'],
       ].map(([k, l]) => row(l, null, () => ctlToggle('previewSources', k)))),
     ] },
     { id: 'quick-switcher', plugin: true, name: 'Quick switcher', icon: 'manage_search', sections: () => [
@@ -6577,8 +6661,10 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     if (!rvPluginOn('publish')) css.push('#btn-open-publish{display:none !important}');
     if (!rvPluginOn('sync')) css.push('#btn-open-sync{display:none !important}');
     if (!rvPluginOn('graph')) css.push('#btn-toggle-graph{display:none !important}');
-    [['backlinks', 'backlinks'], ['outgoing-links', 'outgoing'], ['outline', 'outline'], ['tags', 'tags'], ['bookmarks', 'bookmarks'], ['search', 'search']]
+    [['backlinks', 'backlinks'], ['outgoing-links', 'outgoing'], ['outline', 'outline'], ['tags', 'tags'], ['bookmarks', 'bookmarks'], ['search', 'search'], ['footnotes', 'footnotes']]
       .forEach(([pid, panel]) => { if (!rvPluginOn(pid)) css.push('.right-panel-btn[data-right-panel="' + panel + '"]{display:none !important}'); });
+    if (!rvPluginOn('workspaces')) css.push('#rv-ws-btn{display:none !important}');
+    if (!rvPluginOn('audio-recorder')) css.push('#rv-rec-btn{display:none !important}');
     rvsStyle.textContent = css.join('\n');
     document.body.style.zoom = rvSettings.zoom === 100 ? '' : rvSettings.zoom / 100;
     const ta = $('editor-textarea');
@@ -7430,7 +7516,12 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
     rvRightMark();
   }
   function rvRightMark() {
-    document.querySelectorAll('#rv-right-tabs .right-panel-btn').forEach(b => b.classList.toggle('active', b.dataset.rightPanel === activeRightPanel));
+    // Older panel buttons highlight themselves with these classes; clear them from every tab but the active one.
+    document.querySelectorAll('#rv-right-tabs .right-panel-btn').forEach(b => {
+      const on = b.dataset.rightPanel === activeRightPanel;
+      b.classList.toggle('active', on);
+      if (!on) b.classList.remove('bg-light-surface-variant', 'dark:bg-dark-surface-variant', 'text-light-primary');
+    });
     rvRightTools();
   }
 
@@ -11962,6 +12053,855 @@ mermaid.initialize({ startOnLoad: false, theme: 'base', themeVariables: { primar
   cmdCommands.push({ id: 'git-sync-now', label: 'Sync with GitHub now', icon: 'cloud_sync', hotkey: '', action: () => rvGitSyncNow(false) });
   cmdCommands.push({ id: 'git-sync-open', label: 'Open GitHub sync', icon: 'sync', hotkey: '', action: () => switchDesktopView('sync') });
   rvGitLoad();
+
+  // ================= CORE PLUGINS: Unique note creator, Footnotes view, Page preview, Web viewer,
+  // Slides, Workspaces, Audio recorder, Format converter =================
+  // The parsing and file work happens in Rust (src/footnotes.rs, slides.rs, convert.rs,
+  // workspaces.rs, unique.rs); this part is the page's side of each plugin.
+  (function rvCorePluginStyles() {
+    const st = document.createElement('style'); st.id = 'rv-core-plugin-css';
+    st.textContent = [
+      // Page preview
+      '.rv-pp{position:fixed;z-index:85;width:440px;max-width:calc(100vw - 16px);max-height:360px;display:flex;flex-direction:column;border-radius:10px;background:var(--rv-bg1,#fff);color:var(--rv-text,#222);border:1px solid var(--rv-line,#ddd);box-shadow:0 12px 32px rgba(0,0,0,.22);overflow:hidden;font-size:14px;line-height:1.55}',
+      '.rv-pp-head{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid var(--rv-line,#ddd);background:var(--rv-bg2,#f6f6f6);font-size:12px;color:var(--rv-muted,#666)}',
+      '.rv-pp-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--rv-text,#222);cursor:pointer}',
+      '.rv-pp-title:hover{color:var(--rv-link,#9e1c28)}',
+      '.rv-pp-body{overflow:auto;padding:10px 16px 14px}',
+      '.rv-pp-body img{max-width:100%}.rv-pp-body h1{font-size:1.35em;margin:.2em 0 .4em}.rv-pp-body h2{font-size:1.15em;margin:.8em 0 .3em}.rv-pp-body p{margin:.45em 0}.rv-pp-body ul,.rv-pp-body ol{padding-left:1.4em;margin:.4em 0}.rv-pp-body pre{overflow:auto;padding:8px;border-radius:6px;background:var(--rv-bg2,#f6f6f6)}',
+      '.rv-pp-body a,.rv-pp-body .rv-ilink{color:var(--rv-link,#9e1c28);cursor:pointer}',
+      '.rv-pp-empty{color:var(--rv-muted,#666);font-style:italic}',
+      // Footnotes view
+      '.rv-fn-list{list-style:none;margin:0;padding:2px 0;display:flex;flex-direction:column;gap:2px}',
+      '.rv-fn{display:flex;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer}',
+      '.rv-fn:hover{background:var(--rv-hover,rgba(0,0,0,.05))}',
+      '.rv-fn-num{flex:none;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--rv-active,rgba(0,0,0,.07));color:var(--rv-link,#9e1c28);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}',
+      '.rv-fn-main{min-width:0;flex:1}',
+      '.rv-fn-text{font-size:13px;color:var(--rv-text,#222);overflow-wrap:anywhere}',
+      '.rv-fn.missing .rv-fn-text{color:var(--rv-faint,#999);font-style:italic}',
+      '.rv-fn-meta{margin-top:3px;display:flex;flex-wrap:wrap;gap:4px;font-size:11px;color:var(--rv-muted,#666)}',
+      '.rv-fn-ref{padding:0 6px;border-radius:8px;border:1px solid var(--rv-line,#ddd);background:transparent;color:inherit;font-size:11px;cursor:pointer}',
+      '.rv-fn-ref:hover{color:var(--rv-link,#9e1c28);border-color:currentColor}',
+      '.rv-fn-empty{padding:8px;font-size:13px;color:var(--rv-muted,#666)}',
+      '.rv-fn-empty button{margin-top:8px;padding:3px 10px;border-radius:6px;border:1px solid var(--rv-line,#ddd);color:var(--rv-text,#222)}',
+      // Web viewer
+      '.rvw{display:flex;flex-direction:column;background:var(--rv-bg1,#fff);color:var(--rv-text,#222)}',
+      '.rvw-bar{display:flex;align-items:center;gap:4px;padding:6px 8px;border-bottom:1px solid var(--rv-line,#ddd)}',
+      '.rvw-bar button{width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:6px;color:var(--rv-muted,#666)}',
+      '.rvw-bar button:hover:not(:disabled){background:var(--rv-hover,rgba(0,0,0,.05));color:var(--rv-text,#222)}',
+      '.rvw-bar button:disabled{opacity:.35}',
+      '.rvw-bar .material-symbols-outlined{font-size:18px}',
+      '.rvw-form{flex:1;display:flex}',
+      '.rvw-url{flex:1;min-width:0;height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--rv-line,#ddd);background:var(--rv-bg2,#f6f6f6);color:var(--rv-text,#222);font-size:13px;outline:none}',
+      '.rvw-url:focus{border-color:var(--rv-accent,#7b0015)}',
+      '.rvw-note{padding:5px 12px;font-size:12px;line-height:1.5;color:var(--rv-muted,#666);border-bottom:1px solid var(--rv-line,#ddd)}',
+      '.rvw-note button{display:inline;padding:0;font-size:inherit;color:var(--rv-link,#9e1c28);text-decoration:underline}',
+      '.rvw-frames{flex:1;position:relative;min-height:0}',
+      '.rvw-frame{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}',
+      '.rvw-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;color:var(--rv-muted,#666);font-size:14px}',
+      '.rvw-empty .material-symbols-outlined{font-size:40px;opacity:.5}',
+      // Slides
+      '.rv-slides{position:fixed;inset:0;z-index:95;background:var(--rv-bg1,#fff);color:var(--rv-text,#222);display:flex;flex-direction:column;outline:none}',
+      '.rv-slide-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:5vh 7vw;overflow:auto}',
+      '.rv-slide{width:100%;max-width:1100px;font-size:clamp(18px,2.3vw,34px);line-height:1.45}',
+      '.rv-slide h1{font-size:2em;margin:0 0 .4em;line-height:1.15}.rv-slide h2{font-size:1.5em;margin:0 0 .4em}.rv-slide h3{font-size:1.2em}',
+      '.rv-slide p{margin:.5em 0}.rv-slide ul,.rv-slide ol{padding-left:1.3em;margin:.4em 0}.rv-slide li{margin:.2em 0}.rv-slide ul{list-style:disc}.rv-slide ol{list-style:decimal}',
+      '.rv-slide img{max-width:100%;max-height:60vh}.rv-slide pre{font-size:.6em;padding:.8em 1em;border-radius:8px;background:var(--rv-bg2,#f6f6f6);overflow:auto}',
+      '.rv-slide code{font-family:var(--rv-f-mono,ui-monospace,monospace)}',
+      '.rv-slide table{border-collapse:collapse;font-size:.8em}.rv-slide th,.rv-slide td{border:1px solid var(--rv-line,#ddd);padding:.3em .7em}',
+      '.rv-slide blockquote{border-left:4px solid var(--rv-accent,#7b0015);padding-left:.8em;color:var(--rv-muted,#666)}',
+      '.rv-slide a,.rv-slide .rv-ilink{color:var(--rv-link,#9e1c28)}',
+      '.rv-slides-bar{display:flex;align-items:center;justify-content:center;gap:10px;padding:8px;color:var(--rv-muted,#666);font-size:13px;opacity:.35;transition:opacity .2s}',
+      '.rv-slides:hover .rv-slides-bar,.rv-slides-bar:focus-within{opacity:1}',
+      '.rv-slides-bar button{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:6px}',
+      '.rv-slides-bar button:hover{background:var(--rv-hover,rgba(0,0,0,.05));color:var(--rv-text,#222)}',
+      '.rv-slides-count{min-width:64px;text-align:center;font-variant-numeric:tabular-nums}',
+      // Audio recorder
+      '.rv-rec{position:fixed;right:18px;bottom:40px;z-index:84;display:flex;align-items:center;gap:10px;padding:7px 8px 7px 14px;border-radius:20px;background:var(--rv-bg1,#fff);color:var(--rv-text,#222);border:1px solid var(--rv-line,#ddd);box-shadow:0 8px 22px rgba(0,0,0,.18);font-size:13px;font-variant-numeric:tabular-nums}',
+      '.rv-rec-dot{width:10px;height:10px;border-radius:50%;background:#d92d3a;animation:rvRecPulse 1.2s ease-in-out infinite}',
+      '@keyframes rvRecPulse{50%{opacity:.25}}',
+      '.rv-rec button{display:flex;align-items:center;gap:4px;padding:3px 10px;border-radius:14px;background:#7B0015;color:#fff;font-size:12px}',
+      '.rv-rec button .material-symbols-outlined{font-size:15px}',
+      // Workspaces and Format converter dialogs
+      '.rv-ws-list,.rv-fc-rules{display:flex;flex-direction:column;gap:2px;max-height:300px;overflow:auto;margin:2px 0 12px}',
+      '.rv-ws-row{display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px}',
+      '.rv-ws-row:hover{background:rgba(127,127,127,.12)}',
+      '.rv-ws-name{flex:1;min-width:0;text-align:left;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.rv-ws-row.active .rv-ws-name{font-weight:600}',
+      '.rv-ws-tag{font-size:11px;padding:0 6px;border-radius:8px;background:rgba(123,0,21,.12);color:#9e1c28}',
+      '.rv-ws-row button.rv-ws-act{width:26px;height:26px;display:flex;align-items:center;justify-content:center;border-radius:5px;opacity:.65}',
+      '.rv-ws-row button.rv-ws-act:hover{opacity:1;background:rgba(127,127,127,.16)}',
+      '.rv-ws-row .material-symbols-outlined{font-size:17px}',
+      '.rv-ws-save{display:flex;gap:8px}',
+      '.rv-ws-save input,.rv-fc-scope{flex:1;min-width:0;padding:5px 9px;border-radius:6px;border:1px solid rgba(127,127,127,.35);background:transparent;color:inherit;font-size:14px}',
+      '.rv-dlg-btn{padding:5px 14px;border-radius:6px;font-size:13px;border:1px solid rgba(127,127,127,.35)}',
+      '.rv-dlg-btn.primary{background:#7B0015;border-color:#7B0015;color:#fff}',
+      '.rv-dlg-btn:disabled{opacity:.45}',
+      '.rv-dlg-note{font-size:12px;opacity:.7;margin:0 0 10px}',
+      '.rv-dlg-row{display:flex;justify-content:flex-end;gap:8px;margin-top:12px;align-items:center}',
+      '.rv-fc-rule{display:flex;gap:9px;align-items:flex-start;padding:5px 6px;border-radius:6px;cursor:pointer;font-size:14px}',
+      '.rv-fc-rule:hover{background:rgba(127,127,127,.12)}',
+      '.rv-fc-rule input{margin-top:4px}',
+      '.rv-fc-ex{display:block;font-size:12px;opacity:.65;font-family:var(--rv-f-mono,ui-monospace,monospace)}',
+      '.rv-fc-out{font-size:13px;max-height:180px;overflow:auto;margin-top:8px}',
+      '.rv-fc-out li{display:flex;justify-content:space-between;gap:10px;padding:2px 0}',
+    ].join('\n');
+    document.head.appendChild(st);
+  })();
+  var rvCoreHost = () => document.querySelector('.rv-classic') || document.body;
+  var rvPluginOff = (id, name) => { if (rvPluginOn(id)) return false; rvToast(name + ' is turned off in Settings → Core plugins.', true); return true; };
+  Object.assign(RVS_DEFAULTS, { uniqueFormat: 'YYYYMMDDHHmm', uniqueFolder: '', uniqueTemplate: '', webOpenLinks: false, recFolder: '' });
+  ['uniqueFormat', 'uniqueFolder', 'uniqueTemplate', 'webOpenLinks', 'recFolder'].forEach(k => { if (rvSettings[k] === undefined) rvSettings[k] = RVS_DEFAULTS[k]; });
+  function rvLocalIso(d) {
+    const p = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function rvDialog(title) {
+    const wrap = rvModalShell(title);
+    const body = wrap.querySelector('.rv-modal-body');
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey, true); };
+    // Escape closes this dialog only when no other dialog (a confirm or prompt) is open above it.
+    const onKey = e => {
+      if (e.key !== 'Escape' || !document.body.contains(wrap)) return;
+      const open = [...document.querySelectorAll('body > .fixed.inset-0')];
+      if (open[open.length - 1] !== wrap) return;
+      e.stopPropagation(); close();
+    };
+    document.addEventListener('keydown', onKey, true);
+    wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
+    return { wrap, body, close };
+  }
+
+  // ---------- Unique note creator ----------
+  async function rvNewUniqueNote() {
+    if (rvPluginOff('unique-note', 'Unique note creator')) return null;
+    const folder = (rvSettings.uniqueFolder || '').trim().replace(/^\/+|\/+$/g, '');
+    let url = '/api/unique-note?t=' + encodeURIComponent(rvLocalIso(new Date())) + '&format=' + encodeURIComponent(rvSettings.uniqueFormat || 'YYYYMMDDHHmm');
+    if (folder) url += '&folder=' + encodeURIComponent(folder);
+    let path;
+    try { path = (await rvJson(url, { method: 'POST', body: '' })).path; }
+    catch (e) { rvToast('Could not create the note: ' + e.message, true); return null; }
+    const tpl = (rvSettings.uniqueTemplate || '').trim().replace(/\.md$/, '');
+    if (tpl) {
+      try {
+        const t = await rvJson('/api/template?name=' + encodeURIComponent(tpl) + rvTplFolderQ('&') + '&title=' + encodeURIComponent(baseName(path)));
+        await fetch('/api/file?path=' + encodeURIComponent(path), { method: 'PUT', body: t.content || '' });
+      } catch (e) { rvToast('Template “' + tpl + '” was not found; the note was created empty.', true); }
+    }
+    await loadFiles();
+    await openFile(path);
+    return path;
+  }
+  cmdCommands.push({ id: 'unique-note', label: 'Create new unique note', icon: 'schedule', hotkey: '', action: rvNewUniqueNote });
+
+  // ---------- Footnotes view ----------
+  function rvJumpToLine(line) {
+    const ta = ed(); if (!ta || !currentFile) return;
+    const cur = document.querySelector('.view-mode-btn[aria-pressed="true"]');
+    if (cur && cur.dataset.viewMode === 'preview') { const b = document.querySelector('[data-view-mode="editor"]'); if (b) b.click(); }
+    const lines = ta.value.split('\n');
+    let pos = 0;
+    for (let i = 0; i < line && i < lines.length; i++) pos += lines[i].length + 1;
+    ta.setSelectionRange(pos, pos);
+    if (typeof rvLive !== 'undefined' && rvLive && rvLive.focus) rvLive.focus(); else ta.focus();
+  }
+  (function addFootnotesTab() {
+    const tabsEl = $('rv-right-tabs'); if (!tabsEl || tabsEl.querySelector('[data-right-panel="footnotes"]')) return;
+    const b = rvIconBtn('superscript', 'Footnotes', () => { activeRightPanel = 'footnotes'; updateRightPanel('footnotes'); rvRightMark(); });
+    b.classList.add('right-panel-btn'); b.dataset.rightPanel = 'footnotes';
+    const outline = tabsEl.querySelector('[data-right-panel="outline"]');
+    if (outline) outline.after(b); else tabsEl.appendChild(b);
+  })();
+  var rvFnTimer = 0;
+  var _rvFnPanel = updateRightPanel;
+  updateRightPanel = async function (panel) {
+    if (panel !== 'footnotes') return _rvFnPanel.apply(this, arguments);
+    const body = $('right-panel-body'); if (!body) return;
+    if ($('right-panel-title')) $('right-panel-title').textContent = 'Footnotes';
+    if (!currentFile) { body.innerHTML = emptyMsg('No file open.'); return; }
+    let list = [];
+    try { list = await rvJson('/api/footnotes', { method: 'POST', body: ed() ? ed().value : '' }); } catch (_) {}
+    if (activeRightPanel !== 'footnotes') return;
+    if (!list.length) {
+      body.innerHTML = '<div class="rv-fn-empty">No footnotes in this note.<br><button type="button" data-fn-add>Insert footnote</button></div>';
+      body.querySelector('[data-fn-add]').onclick = () => { insertFootnote(); };
+      return;
+    }
+    body.innerHTML = '<ol class="rv-fn-list">' + list.map((f, i) => {
+      const at = f.def_line != null ? f.def_line : (f.refs[0] || 0);
+      const refs = f.inline ? '' : (f.refs.length ? f.refs.map((l, j) => '<button type="button" class="rv-fn-ref" data-fn-line="' + l + '" title="Go to reference on line ' + (l + 1) + '">↩ ' + (f.refs.length > 1 ? String.fromCharCode(97 + Math.min(j, 25)) : 'ref') + '</button>').join('') : '<span>not referenced</span>');
+      return '<li class="rv-fn' + (f.def_line == null ? ' missing' : '') + '" data-fn-line="' + at + '" title="Go to line ' + (at + 1) + '">' +
+        '<span class="rv-fn-num">' + (i + 1) + '</span><div class="rv-fn-main"><div class="rv-fn-text">' + (f.text ? esc(f.text) : 'No definition') + '</div>' +
+        '<div class="rv-fn-meta"><span>' + (f.inline ? 'inline' : '[^' + esc(f.id) + ']') + '</span>' + refs + '</div></div></li>';
+    }).join('') + '</ol>';
+    body.querySelectorAll('[data-fn-line]').forEach(el => el.addEventListener('click', e => { e.stopPropagation(); rvJumpToLine(+el.dataset.fnLine); }));
+  };
+  if (ed()) ed().addEventListener('input', () => {
+    if (activeRightPanel !== 'footnotes') return;
+    clearTimeout(rvFnTimer); rvFnTimer = setTimeout(() => updateRightPanel('footnotes'), 350);
+  });
+
+  // ---------- Page preview ----------
+  var rvPP = { el: null, anchor: null, info: null, showT: 0, hideT: 0, seq: 0 };
+  function rvPPSource(a) {
+    if (a.closest('.cm-editor, .rvc-body')) return 'editor';
+    if (a.closest('#right-panel-body')) return 'backlinks';
+    return 'preview';
+  }
+  function rvPPFind(el) {
+    if (!el || !el.closest) return null;
+    let a;
+    if ((a = el.closest('.cm-rv-wikilink'))) {
+      const t = (a.dataset.target || a.title || a.textContent || '').split('|')[0];
+      const [name, section] = t.split('#');
+      return { a, src: rvPPSource(a), path: rvResolveLink(name), section: section || '' };
+    }
+    if ((a = el.closest('.cm-rv-link[data-url]'))) {
+      const u = a.dataset.url; if (/^[a-z][\w+.-]*:/i.test(u)) return null;
+      let d = u; try { d = decodeURIComponent(u); } catch (_) {}
+      return { a, src: 'editor', path: rvResolveLink(d.replace(/#.*$/, '').replace(/\.md$/, '')), section: (d.split('#')[1] || '') };
+    }
+    if ((a = el.closest('.rv-ilink[data-link]'))) return { a, src: rvPPSource(a), path: a.dataset.path || rvResolveLink(a.dataset.link), section: '' };
+    if ((a = el.closest('#preview-content a[href], #m-preview a[href], .rv-pp a[href], .rv-slide a[href]'))) {
+      const href = a.getAttribute('href') || '';
+      if (/^[a-z][\w+.-]*:/i.test(href) || href.startsWith('#')) return null;
+      let d = href; try { d = decodeURIComponent(href); } catch (_) {}
+      return { a, src: 'preview', path: rvResolveLink(d.replace(/#.*$/, '').replace(/\.md$/, '')), section: (d.split('#')[1] || '') };
+    }
+    if ((a = el.closest('[data-bl]'))) return { a, src: 'backlinks', path: a.dataset.bl, section: '' };
+    if ((a = el.closest('#rv-left-search [data-open], #right-search-results [data-sr]'))) return { a, src: 'search', path: a.dataset.open || a.dataset.sr, section: '' };
+    if ((a = el.closest('#right-panel-body [data-open]'))) return { a, src: 'backlinks', path: a.dataset.open, section: '' };
+    if ((a = el.closest('#tab-list > [data-tab-id]'))) {
+      const t = tabs.find(x => x.id === a.dataset.tabId);
+      return t && t.type === 'workspace' && t.file ? { a, src: 'tabs', path: t.file, section: '' } : null;
+    }
+    return null;
+  }
+  async function rvPPHtml(path, section) {
+    if (section && !section.startsWith('^')) {
+      const r = await rvEmbedHtml(path.replace(/\.md$/, ''), section, 1);
+      if (r != null) return r;
+    }
+    let html = '';
+    try { html = (await rvJson('/api/preview?path=' + encodeURIComponent(path))).html || ''; }
+    catch (e) { return '<p class="rv-pp-empty">' + esc(e.message) + '</p>'; }
+    const tmp = document.createElement('div'); tmp.innerHTML = html;
+    tmp.querySelectorAll('script,iframe,style,object,embed').forEach(x => x.remove());
+    tmp.querySelectorAll('img[src]').forEach(img => {
+      const s = img.getAttribute('src'); if (/^(https?:|data:|\/)/i.test(s)) return;
+      const r = rvResolveAsset(s, false); if (r) img.setAttribute('src', r);
+    });
+    rvLinkify(tmp);
+    tmp.innerHTML = tmp.innerHTML.replace(/!\[\[([^\]#|]+?)(?:#([^\]|]*))?(?:\|[^\]]*)?\]\]/g, (m, t, sec) => '<div class="rv-embed" data-embed-target="' + esc(t) + '" data-embed-section="' + esc(sec || '') + '"></div>');
+    await rvFillEmbeds(tmp, 1);
+    return tmp.innerHTML.trim() ? tmp.innerHTML : '<p class="rv-pp-empty">Empty note</p>';
+  }
+  function rvPPHide() {
+    clearTimeout(rvPP.showT); clearTimeout(rvPP.hideT);
+    if (rvPP.el) rvPP.el.remove();
+    rvPP.el = null; rvPP.anchor = null; rvPP.info = null; rvPP.seq++;
+  }
+  async function rvPPShow(info) {
+    if (!info || !info.path || !document.body.contains(info.a)) return;
+    const seq = ++rvPP.seq;
+    if (rvPP.el) rvPP.el.remove();
+    const el = h('div', 'rv-pp'); el.setAttribute('role', 'tooltip');
+    el.innerHTML = '<div class="rv-pp-head"><span class="material-symbols-outlined" style="font-size:15px">description</span><span class="rv-pp-title"></span>' + (info.section ? '<span>› ' + esc(info.section) + '</span>' : '') + '</div><div class="rv-pp-body"><p class="rv-pp-empty">Loading…</p></div>';
+    el.querySelector('.rv-pp-title').textContent = baseName(info.path);
+    el.querySelector('.rv-pp-title').title = 'Open ' + info.path;
+    el.dataset.path = info.path;
+    rvPP.el = el; rvPP.anchor = info.a; rvPP.info = info;
+    rvCoreHost().appendChild(el);
+    const place = () => {
+      const r = info.a.getBoundingClientRect(), W = el.offsetWidth, H = el.offsetHeight;
+      let left = Math.min(Math.max(8, r.left), innerWidth - W - 8);
+      let top = r.bottom + 6;
+      if (top + H > innerHeight - 8 && r.top - H - 6 > 8) top = r.top - H - 6;
+      el.style.left = left + 'px'; el.style.top = Math.max(8, top) + 'px';
+    };
+    place();
+    const html = await rvPPHtml(info.path, info.section);
+    if (seq !== rvPP.seq) return;
+    el.querySelector('.rv-pp-body').innerHTML = html;
+    place();
+    el.addEventListener('mouseenter', () => clearTimeout(rvPP.hideT));
+    el.addEventListener('mouseleave', e => { if (!(e.relatedTarget && rvPP.anchor && rvPP.anchor.contains(e.relatedTarget))) rvPP.hideT = setTimeout(rvPPHide, 300); });
+    el.addEventListener('click', e => {
+      const a = e.target.closest('.rv-pp-title, .rv-ilink[data-link], [data-path]:not(.rv-pp), a[href]');
+      if (!a) return;
+      if (a.matches('a[href]') && /^[a-z][\w+.-]*:/i.test(a.getAttribute('href') || '')) return;
+      e.preventDefault(); e.stopPropagation();
+      const p = a.classList.contains('rv-pp-title') ? info.path : (a.dataset.path || rvResolveLink(a.dataset.link || decodeURIComponent((a.getAttribute('href') || '').replace(/#.*$/, '').replace(/\.md$/, ''))));
+      rvPPHide();
+      if (p) openFile(p);
+    });
+  }
+  function rvPPWanted(info, e) {
+    if (!rvPluginOn('page-preview') || !info || !info.path) return false;
+    const srcs = rvSettings.previewSources || {};
+    if (srcs[info.src] === false) return false;
+    return !rvSettings.previewRequireMod || e.metaKey || e.ctrlKey;
+  }
+  document.addEventListener('mouseover', e => {
+    if (rvPP.el && rvPP.el.contains(e.target) && !rvPPFind(e.target)) { clearTimeout(rvPP.hideT); return; }
+    const info = rvPPFind(e.target);
+    if (!info) return;
+    clearTimeout(rvPP.hideT);
+    if (rvPP.anchor === info.a && rvPP.el) return;
+    clearTimeout(rvPP.showT);
+    rvPP.pending = info;
+    if (!rvPPWanted(info, e)) return;
+    rvPP.showT = setTimeout(() => rvPPShow(info), 300);
+  }, true);
+  document.addEventListener('mouseout', e => {
+    const info = rvPP.pending;
+    if (!info || !info.a.contains(e.target)) return;
+    if (e.relatedTarget && (info.a.contains(e.relatedTarget) || (rvPP.el && rvPP.el.contains(e.relatedTarget)))) return;
+    clearTimeout(rvPP.showT); rvPP.pending = null;
+    if (rvPP.el && rvPP.anchor === info.a) rvPP.hideT = setTimeout(rvPPHide, 300);
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && rvPP.el) { rvPPHide(); return; }
+    if ((e.key === 'Meta' || e.key === 'Control') && rvPP.pending && !rvPP.el && rvPP.pending.a.matches(':hover')) {
+      if (rvPPWanted(rvPP.pending, { metaKey: true })) rvPPShow(rvPP.pending);
+    }
+  }, true);
+  document.addEventListener('mousedown', e => { if (rvPP.el && !rvPP.el.contains(e.target)) rvPPHide(); }, true);
+  window.addEventListener('blur', rvPPHide);
+
+  // ---------- Web viewer ----------
+  var rvWeb = { frames: new Map() };
+  function rvWebNormalize(input) {
+    let u = (input || '').trim();
+    if (!u) return null;
+    // A bare host ("example.com", "localhost:3000/x") gets a scheme; "localhost:3000" must not be
+    // mistaken for a scheme called "localhost".
+    if (!/\s/.test(u) && /^(localhost|\[[0-9a-f:]+\]|[\w-]+(\.[\w-]+)+)(:\d+)?([\/?#]|$)/i.test(u)) u = (/^(localhost|127\.|\[)/i.test(u) ? 'http://' : 'https://') + u;
+    else if (!/^[a-z][\w+.-]*:/i.test(u)) return null;
+    let url; try { url = new URL(u); } catch (_) { return null; }
+    return /^https?:$/.test(url.protocol) ? url.href : null;
+  }
+  function rvWebBuild() {
+    if ($('web-view')) return $('web-view');
+    const wv = h('div', 'rvw flex-1 relative overflow-hidden min-h-0'); wv.id = 'web-view'; wv.hidden = true;
+    wv.innerHTML = '<div class="rvw-bar">' +
+      '<button type="button" data-w="back" title="Back"><span class="material-symbols-outlined">arrow_back</span></button>' +
+      '<button type="button" data-w="fwd" title="Forward"><span class="material-symbols-outlined">arrow_forward</span></button>' +
+      '<button type="button" data-w="reload" title="Reload"><span class="material-symbols-outlined">refresh</span></button>' +
+      '<form class="rvw-form"><input class="rvw-url" type="text" spellcheck="false" autocomplete="off" placeholder="Enter a web address, like example.com" aria-label="Web address"></form>' +
+      '<button type="button" data-w="external" title="Open in your browser"><span class="material-symbols-outlined">open_in_new</span></button></div>' +
+      '<div class="rvw-note">Some sites refuse to be shown inside another page. If this one stays blank, <button type="button" data-w="external">open it in your browser</button>.</div>' +
+      '<div class="rvw-frames"><div class="rvw-empty"><span class="material-symbols-outlined">language</span><span>Type a web address above to open a page.</span></div></div>';
+    const anchor = $('sketch-view') || $('workspace-view');
+    anchor.after(wv);
+    wv.querySelector('.rvw-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const t = rvActiveTab(); if (!t || t.type !== 'web') return;
+      const u = rvWebNormalize(wv.querySelector('.rvw-url').value);
+      if (!u) { rvToast('Enter a web address that starts with http:// or https://', true); return; }
+      rvWebGo(t, u, true);
+    });
+    wv.addEventListener('click', e => {
+      const b = e.target.closest('[data-w]'); if (!b) return;
+      const t = rvActiveTab(); if (!t || t.type !== 'web') return;
+      const w = b.dataset.w;
+      if (w === 'back' && t.idx > 0) { t.idx--; rvWebGo(t, t.hist[t.idx], false); }
+      else if (w === 'fwd' && t.idx < t.hist.length - 1) { t.idx++; rvWebGo(t, t.hist[t.idx], false); }
+      else if (w === 'reload') { const f = rvWeb.frames.get(t.id); if (f && t.url) { f.src = 'about:blank'; setTimeout(() => { f.src = t.url; }, 0); } }
+      else if (w === 'external' && t.url) window.open(t.url, '_blank', 'noopener');
+    });
+    return wv;
+  }
+  function rvWebGo(t, url, push) {
+    if (push) { t.hist = (t.hist || []).slice(0, (t.idx ?? -1) + 1); t.hist.push(url); t.idx = t.hist.length - 1; }
+    t.url = url;
+    try { const u = new URL(url); t.title = u.host || url; } catch (_) { t.title = url; }
+    renderTabs();
+    if (rvActiveTab() === t) rvWebShow(t);
+  }
+  function rvWebShow(t) {
+    const wv = rvWebBuild();
+    const box = wv.querySelector('.rvw-frames');
+    rvWeb.frames.forEach((f, id) => { f.hidden = id !== t.id; });
+    box.querySelector('.rvw-empty').hidden = !!t.url;
+    wv.querySelector('.rvw-url').value = t.url || '';
+    wv.querySelector('[data-w="back"]').disabled = !(t.idx > 0);
+    wv.querySelector('[data-w="fwd"]').disabled = !(t.hist && t.idx < t.hist.length - 1);
+    wv.querySelector('.rvw-note').hidden = !t.url;
+    if (t.url) {
+      let f = rvWeb.frames.get(t.id);
+      if (!f) {
+        f = document.createElement('iframe'); f.className = 'rvw-frame';
+        f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads');
+        f.setAttribute('referrerpolicy', 'no-referrer');
+        f.setAttribute('allow', 'fullscreen');
+        rvWeb.frames.set(t.id, f); box.appendChild(f);
+      }
+      if (f.dataset.url !== t.url) { f.dataset.url = t.url; f.src = t.url; }
+      f.hidden = false;
+    } else setTimeout(() => wv.querySelector('.rvw-url').focus(), 0);
+    $('status-view').textContent = 'Web viewer'; $('status-file').textContent = t.url || 'Web viewer';
+  }
+  function rvOpenWeb(url, newTab) {
+    if (rvPluginOff('web-viewer', 'Web viewer')) return null;
+    const u = url ? rvWebNormalize(url) : null;
+    if (url && !u) { rvToast('Only http:// and https:// pages open in the web viewer.', true); return null; }
+    let t;
+    const cur = rvActiveTab();
+    if (!newTab && cur && cur.type === 'new') t = cur;
+    else { tabCounter++; t = { id: 'tab-' + tabCounter }; tabs.push(t); }
+    Object.assign(t, { type: 'web', file: null, title: 'New web page', icon: 'language', url: null, hist: [], idx: -1 });
+    if (u) { t.hist = [u]; t.idx = 0; t.url = u; try { t.title = new URL(u).host; } catch (_) {} }
+    activateTab(t.id);
+    return t;
+  }
+  RV_MAIN_VIEWS.push('web-view');
+  var _rvwActivate = activateTab;
+  activateTab = function (id) {
+    const t = tabs.find(x => x.id === id); if (!t) return;
+    if (t.type !== 'web') { const wv = $('web-view'); if (wv) wv.hidden = true; return _rvwActivate.apply(this, arguments); }
+    if (typeof skFlush === 'function') skFlush();
+    if (['graph', 'canvas', 'publish', 'sync'].includes(currentView)) _rvTvSwitch('workspace');
+    activeTabId = id; renderTabs();
+    rvWebBuild();
+    rvHideMainViews('web-view');
+    rvUpdateViewHeader();
+    rvWebShow(t);
+  };
+  var _rvwSwitch = switchDesktopView;
+  switchDesktopView = function (view) {
+    const r = _rvwSwitch.apply(this, arguments);
+    const t = rvActiveTab();
+    if (view === 'workspace' && t && t.type === 'web') rvHideMainViews('web-view');
+    else if ($('web-view')) $('web-view').hidden = true;
+    return r;
+  };
+  window.switchDesktopView = switchDesktopView;
+  var _rvwVh = rvUpdateViewHeader;
+  rvUpdateViewHeader = function () {
+    const r = _rvwVh.apply(this, arguments);
+    const t = rvActiveTab(), title = $('rv-vh-title');
+    if (t && t.type === 'web' && title) { title.textContent = t.title || 'Web viewer'; title.dataset.crumb = ''; }
+    return r;
+  };
+  var _rvwClose = closeTab;
+  closeTab = function (id) {
+    const f = rvWeb.frames.get(id);
+    const r = _rvwClose.apply(this, arguments);
+    if (f && !tabs.find(x => x.id === id)) { f.remove(); rvWeb.frames.delete(id); }
+    return r;
+  };
+  var _rvwOpen = openFile;
+  openFile = async function (path) {
+    const t = rvActiveTab();
+    if (t && t.type === 'web' && /\.md$/i.test(path || '')) {
+      const f = rvWeb.frames.get(t.id); if (f) { f.remove(); rvWeb.frames.delete(t.id); }
+      Object.assign(t, { type: 'workspace', file: path, title: baseName(path), icon: 'description', url: null, hist: [], idx: -1 });
+      activateTab(t.id);
+    }
+    return _rvwOpen.apply(this, arguments);
+  };
+  window._openFile = openFile; window.openFile = openFile;
+  var _rvwSplit = rvSplitOpen;
+  rvSplitOpen = function (spec) {
+    if (spec && spec.url) { rvOpenWeb(spec.url, true); rvToast('Web pages open in the main area'); return; }
+    return _rvwSplit.apply(this, arguments);
+  };
+  // External links open in the web viewer when that is turned on.
+  function rvWebWants(url) { return rvPluginOn('web-viewer') && rvSettings.webOpenLinks && /^https?:\/\//i.test(url || ''); }
+  document.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    const a = e.target.closest && e.target.closest('.cm-rv-link[data-url]');
+    if (!a || !rvWebWants(a.dataset.url)) return;
+    e.preventDefault(); e.stopPropagation();
+    rvOpenWeb(a.dataset.url, true);
+  }, true);
+  document.addEventListener('click', e => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey) return;
+    const a = e.target.closest && e.target.closest('#preview-content a[href], #m-preview a[href], .rv-pp a[href], .cm-rv-embed-body a[href], .rv-slide a[href], .rvc-body a[href]');
+    if (!a || !rvWebWants(a.getAttribute('href'))) return;
+    e.preventDefault(); e.stopPropagation();
+    rvPPHide(); rvSlidesClose();
+    rvOpenWeb(a.getAttribute('href'), true);
+  }, true);
+  cmdCommands.push({ id: 'web-viewer-open', label: 'Open web viewer', icon: 'language', hotkey: '', action: async () => {
+    if (rvPluginOff('web-viewer', 'Web viewer')) return;
+    const u = await rvPrompt('Open web page', '', 'example.com');
+    if (u === null) return;
+    const n = rvWebNormalize(u);
+    if (!n) { rvToast('Enter a web address that starts with http:// or https://', true); return; }
+    rvOpenWeb(n, true);
+  } });
+
+  // ---------- Slides ----------
+  var rvSlides = { list: [], i: 0, el: null };
+  function rvSlidesClose() {
+    if (!rvSlides.el) return;
+    rvSlides.el.remove(); rvSlides.el = null;
+    document.removeEventListener('keydown', rvSlidesKey, true);
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  }
+  async function rvSlidesRender() {
+    const el = rvSlides.el; if (!el) return;
+    const n = rvSlides.list.length, i = rvSlides.i;
+    el.querySelector('.rv-slides-count').textContent = (i + 1) + ' / ' + n;
+    el.querySelector('[data-s="prev"]').disabled = i <= 0;
+    el.querySelector('[data-s="next"]').disabled = i >= n - 1;
+    const slide = el.querySelector('.rv-slide');
+    const tmp = document.createElement('div'); tmp.innerHTML = rvSlides.list[i];
+    tmp.querySelectorAll('script,iframe[srcdoc]').forEach(x => x.remove());
+    tmp.querySelectorAll('img[src]').forEach(img => {
+      const s = img.getAttribute('src'); if (/^(https?:|data:|\/)/i.test(s)) return;
+      const r = rvResolveAsset(s, false); if (r) img.setAttribute('src', r);
+    });
+    rvLinkify(tmp);
+    tmp.innerHTML = tmp.innerHTML.replace(/!\[\[([^\]#|]+?)(?:#([^\]|]*))?(?:\|[^\]]*)?\]\]/g, (m, t, sec) => '<div class="rv-embed" data-embed-target="' + esc(t) + '" data-embed-section="' + esc(sec || '') + '"></div>');
+    slide.innerHTML = tmp.innerHTML;
+    slide.dataset.index = String(i);
+    await rvFillEmbeds(slide, 1);
+  }
+  function rvSlidesGo(i) {
+    const n = rvSlides.list.length; if (!n) return;
+    const j = Math.max(0, Math.min(n - 1, i));
+    if (j === rvSlides.i && rvSlides.el.querySelector('.rv-slide').dataset.index === String(j)) return;
+    rvSlides.i = j; rvSlidesRender();
+  }
+  function rvSlidesKey(e) {
+    if (!rvSlides.el) return;
+    const k = e.key;
+    if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); rvSlidesClose(); return; }
+    let to = null;
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'l', 'j', 'Enter'].includes(k)) to = rvSlides.i + 1;
+    else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'h', 'k', 'Backspace'].includes(k)) to = rvSlides.i - 1;
+    else if (k === 'Home') to = 0;
+    else if (k === 'End') to = rvSlides.list.length - 1;
+    if (to === null) return;
+    e.preventDefault(); e.stopPropagation();
+    rvSlidesGo(to);
+  }
+  async function rvSlidesStart(path) {
+    if (rvPluginOff('slides', 'Slides')) return false;
+    path = path || currentFile;
+    if (!path || !/\.md$/i.test(path)) { rvToast('Open a note to present it as slides.', true); return false; }
+    try { if (dirty && currentFile === path) await saveFile(); } catch (_) {}
+    let list = [];
+    try { list = (await rvJson('/api/slides?path=' + encodeURIComponent(path))).slides || []; }
+    catch (e) { rvToast('Could not read the note: ' + e.message, true); return false; }
+    if (!list.length) { rvToast('This note is empty. Write slides separated by lines of ---', true); return false; }
+    rvSlidesClose(); rvPPHide();
+    const el = h('div', 'rv-slides'); el.id = 'rv-slides'; el.tabIndex = -1;
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Slides: ' + baseName(path));
+    el.innerHTML = '<div class="rv-slide-stage"><div class="rv-slide"></div></div>' +
+      '<div class="rv-slides-bar"><button type="button" data-s="prev" title="Previous slide (←)"><span class="material-symbols-outlined">chevron_left</span></button>' +
+      '<span class="rv-slides-count"></span>' +
+      '<button type="button" data-s="next" title="Next slide (→)"><span class="material-symbols-outlined">chevron_right</span></button>' +
+      '<button type="button" data-s="close" title="End presentation (Esc)"><span class="material-symbols-outlined">close</span></button></div>';
+    rvSlides = { list, i: 0, el, path };
+    rvCoreHost().appendChild(el);
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-s]');
+      if (b) { const s = b.dataset.s; if (s === 'prev') rvSlidesGo(rvSlides.i - 1); else if (s === 'next') rvSlidesGo(rvSlides.i + 1); else rvSlidesClose(); return; }
+      const link = e.target.closest('.rv-ilink[data-link], a[href]');
+      if (link) {
+        const href = link.getAttribute('href') || '';
+        if (link.matches('a[href]') && /^[a-z][\w+.-]*:/i.test(href)) return;
+        e.preventDefault();
+        const p = link.dataset.path || rvResolveLink(link.dataset.link || decodeURIComponent(href.replace(/#.*$/, '').replace(/\.md$/, '')));
+        if (p) { rvSlidesClose(); openFile(p); }
+      }
+    });
+    document.addEventListener('keydown', rvSlidesKey, true);
+    await rvSlidesRender();
+    el.focus();
+    // Full screen when the browser allows it; never waited on, since some never answer.
+    try { if (document.documentElement.requestFullscreen && !document.fullscreenElement) { const fp = document.documentElement.requestFullscreen(); if (fp && fp.catch) fp.catch(() => {}); } } catch (_) {}
+    return true;
+  }
+  document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && rvSlides.el && rvSlides.wasFull) rvSlidesClose(); if (document.fullscreenElement && rvSlides.el) rvSlides.wasFull = true; });
+  cmdCommands.push({ id: 'slides-start', label: 'Start presentation', icon: 'slideshow', hotkey: '', action: () => rvSlidesStart() });
+
+  // ---------- Workspaces ----------
+  var RV_WS_RESTORE = 'rv-ws-restore';
+  function rvWsCapture() {
+    const keep = tabs.filter(t => (t.type === 'workspace' && t.file) || (t.type === 'sketch' && t.file) || (t.type === 'web' && t.url));
+    const cur = document.querySelector('.view-mode-btn[aria-pressed="true"]');
+    return {
+      version: 1,
+      tabs: keep.map(t => ({ type: t.type, file: t.file || null, url: t.url || null, pinned: !!t.pinned })),
+      active: Math.max(0, keep.findIndex(t => t.id === activeTabId)),
+      paneB: localStorage.getItem(RVB_KEY),
+      sides: localStorage.getItem('rv-sides'),
+      stacked: localStorage.getItem('rv-stacked'),
+      rightPanel: activeRightPanel || null,
+      leftTab: typeof rvLeftTab === 'string' ? rvLeftTab : null,
+      viewMode: cur ? cur.dataset.viewMode : null,
+    };
+  }
+  async function rvWsList() { try { return await rvJson('/api/workspaces'); } catch (_) { return { active: '', workspaces: {} }; } }
+  async function rvWsSave(name) {
+    if (rvPluginOff('workspaces', 'Workspaces')) return false;
+    try {
+      await rvJson('/api/workspaces?name=' + encodeURIComponent(name), { method: 'POST', body: JSON.stringify(rvWsCapture()) });
+      rvToast('Saved workspace “' + name.trim() + '”');
+      return true;
+    } catch (e) { rvToast(e.message, true); return false; }
+  }
+  async function rvWsLoad(name) {
+    if (rvPluginOff('workspaces', 'Workspaces')) return false;
+    const all = await rvWsList();
+    const lay = all.workspaces[name];
+    if (!lay) { rvToast('No workspace called “' + name + '”.', true); return false; }
+    try { if (dirty && currentFile) await saveFile(); } catch (_) {}
+    try { await rvJson('/api/workspaces/active?name=' + encodeURIComponent(name), { method: 'POST' }); } catch (_) {}
+    const set = (k, v) => (v === null || v === undefined) ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+    set(RVB_KEY, lay.paneB); set('rv-sides', lay.sides); set('rv-stacked', lay.stacked);
+    localStorage.removeItem('rv-last-file');
+    sessionStorage.setItem(RV_WS_RESTORE, JSON.stringify(lay));
+    location.reload();
+    return true;
+  }
+  async function rvWsRestore() {
+    let lay = null;
+    try { lay = JSON.parse(sessionStorage.getItem(RV_WS_RESTORE) || 'null'); } catch (_) {}
+    sessionStorage.removeItem(RV_WS_RESTORE);
+    if (!lay) return;
+    for (let n = 0; n < 50 && !allFiles.length; n++) await new Promise(r => setTimeout(r, 100));
+    await new Promise(r => setTimeout(r, 500)); // after the start-up file opens
+    if (lay.viewMode) { const b = document.querySelector('[data-view-mode="' + lay.viewMode + '"]'); if (b && b.getAttribute('aria-pressed') !== 'true') b.click(); }
+    // Start from one empty tab, then open each saved tab in order.
+    addNewTab();
+    const keepId = activeTabId;
+    tabs.filter(t => t.id !== keepId).forEach(t => { const f = rvWeb.frames.get(t.id); if (f) { f.remove(); rvWeb.frames.delete(t.id); } });
+    tabs = tabs.filter(t => t.id === keepId);
+    const specs = (lay.tabs || []).filter(s => (s.type === 'workspace' && s.file && allFiles.includes(s.file)) || (s.type === 'sketch' && s.file) || (s.type === 'web' && s.url));
+    const made = [];
+    for (let i = 0; i < specs.length; i++) {
+      const s = specs[i];
+      if (i > 0) addNewTab();
+      if (s.type === 'workspace') await openFile(s.file);
+      else if (s.type === 'sketch') rvOpenSketchFile(s.file);
+      else rvOpenWeb(s.url, false);
+      const t = rvActiveTab(); if (t) { if (s.pinned) t.pinned = true; made.push(t.id); }
+    }
+    renderTabs();
+    const act = made[Math.min(lay.active || 0, made.length - 1)];
+    if (act) activateTab(act);
+    if (lay.rightPanel) rvRightActivate(lay.rightPanel);
+    if (lay.leftTab && typeof rvLeftShow === 'function') rvLeftShow(lay.leftTab);
+  }
+  function rvWsManage() {
+    if (rvPluginOff('workspaces', 'Workspaces')) return;
+    const { body, close } = rvDialog('Workspaces');
+    const render = async () => {
+      const all = await rvWsList();
+      const names = Object.keys(all.workspaces);
+      body.innerHTML = '<p class="rv-dlg-note">A workspace remembers your open tabs, the split pane and the sidebars. Load one to return to that layout.</p>' +
+        '<div class="rv-ws-list">' + (names.length ? names.map(n => '<div class="rv-ws-row' + (n === all.active ? ' active' : '') + '" data-ws="' + esc(n) + '">' +
+          '<button type="button" class="rv-ws-name" data-a="load" title="Load this workspace">' + esc(n) + '</button>' + (n === all.active ? '<span class="rv-ws-tag">in use</span>' : '') +
+          '<button type="button" class="rv-ws-act" data-a="update" title="Save the current layout into it"><span class="material-symbols-outlined">save</span></button>' +
+          '<button type="button" class="rv-ws-act" data-a="rename" title="Rename"><span class="material-symbols-outlined">edit</span></button>' +
+          '<button type="button" class="rv-ws-act" data-a="delete" title="Delete"><span class="material-symbols-outlined">delete</span></button></div>').join('')
+          : '<p class="rv-dlg-note">No saved workspaces yet.</p>') + '</div>' +
+        '<form class="rv-ws-save"><input type="text" placeholder="Name for the current layout" aria-label="Workspace name" maxlength="80"><button type="submit" class="rv-dlg-btn primary">Save</button></form>';
+      const input = body.querySelector('.rv-ws-save input');
+      body.querySelector('.rv-ws-save').onsubmit = async e => {
+        e.preventDefault();
+        const n = input.value.trim(); if (!n) { input.focus(); return; }
+        if (all.workspaces[n] && !(await rvConfirm('Replace “' + n + '”?', 'The saved layout is replaced with the current one.', 'Replace'))) return;
+        if (await rvWsSave(n)) render();
+      };
+      body.querySelectorAll('[data-ws]').forEach(row => row.addEventListener('click', async e => {
+        const b = e.target.closest('[data-a]'); if (!b) return;
+        const n = row.dataset.ws, a = b.dataset.a;
+        if (a === 'load') { close(); rvWsLoad(n); }
+        else if (a === 'update') { if (await rvWsSave(n)) render(); }
+        else if (a === 'rename') {
+          const nn = await rvPrompt('Rename workspace', n, 'New name'); if (!nn || nn === n) return;
+          try { await rvJson('/api/workspaces/rename?old=' + encodeURIComponent(n) + '&new=' + encodeURIComponent(nn), { method: 'POST' }); render(); } catch (err) { rvToast(err.message, true); }
+        } else if (a === 'delete') {
+          if (!(await rvConfirm('Delete workspace “' + n + '”?', 'Only the saved layout is deleted; your notes are not touched.', 'Delete'))) return;
+          try { await rvJson('/api/workspaces?name=' + encodeURIComponent(n), { method: 'DELETE' }); render(); } catch (err) { rvToast(err.message, true); }
+        }
+      }));
+      setTimeout(() => input.focus(), 0);
+    };
+    render();
+  }
+  cmdCommands.push({ id: 'workspaces-manage', label: 'Manage workspaces', icon: 'dashboard', hotkey: '', action: rvWsManage });
+  cmdCommands.push({ id: 'workspaces-save', label: 'Save current layout as a workspace', icon: 'save', hotkey: '', action: async () => {
+    if (rvPluginOff('workspaces', 'Workspaces')) return;
+    const all = await rvWsList();
+    const n = await rvPrompt('Save workspace as', all.active || '', 'Workspace name'); if (!n) return;
+    if (all.workspaces[n] && !(await rvConfirm('Replace “' + n + '”?', 'The saved layout is replaced with the current one.', 'Replace'))) return;
+    rvWsSave(n);
+  } });
+  cmdCommands.push({ id: 'workspaces-load', label: 'Load workspace', icon: 'dashboard', hotkey: '', action: async () => {
+    if (rvPluginOff('workspaces', 'Workspaces')) return;
+    const all = await rvWsList();
+    const names = Object.keys(all.workspaces);
+    if (!names.length) { rvToast('No saved workspaces yet. Use “Save current layout as a workspace” first.', true); return; }
+    const n = await rvPick('Load workspace', names.map(x => ({ label: x, sub: x === all.active ? 'in use' : '', value: x })));
+    if (n) rvWsLoad(n);
+  } });
+  (function addWorkspaceButton() {
+    const help = [...document.querySelectorAll('#rv-left button')].find(b => b.title === 'Help');
+    if (!help || $('rv-ws-btn')) return;
+    const b = rvIconBtn('dashboard', 'Workspaces', () => rvWsManage(), 'rv-ws-btn');
+    help.before(b);
+  })();
+  rvWsRestore();
+
+  // ---------- Audio recorder ----------
+  var rvRec = null;
+  function rvRecPill() {
+    let p = $('rv-rec');
+    if (!rvRec) { if (p) p.remove(); return; }
+    if (!p) {
+      p = h('div', 'rv-rec'); p.id = 'rv-rec'; p.setAttribute('role', 'status');
+      p.innerHTML = '<span class="rv-rec-dot"></span><span class="rv-rec-time">0:00</span><button type="button" data-rec="stop"><span class="material-symbols-outlined">stop</span>Stop</button>';
+      p.querySelector('[data-rec="stop"]').onclick = () => rvRecStop();
+      rvCoreHost().appendChild(p);
+    }
+    const s = Math.floor((Date.now() - rvRec.start) / 1000);
+    p.querySelector('.rv-rec-time').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+  async function rvRecStart() {
+    if (rvPluginOff('audio-recorder', 'Audio recorder')) return false;
+    if (rvRec) { rvRecStop(); return false; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { rvToast('This browser cannot record audio.', true); return false; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { rvToast('The microphone is not available: ' + (e.message || e.name), true); return false; }
+    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(m => MediaRecorder.isTypeSupported(m)) || '';
+    let rec;
+    try { rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined); }
+    catch (e) { stream.getTracks().forEach(t => t.stop()); rvToast('Recording could not start: ' + e.message, true); return false; }
+    rvRec = { rec, stream, chunks: [], start: Date.now(), note: currentFile, timer: 0 };
+    rec.ondataavailable = e => { if (e.data && e.data.size && rvRec) rvRec.chunks.push(e.data); };
+    rec.onstop = () => rvRecSave();
+    rec.start(500);
+    rvRec.timer = setInterval(rvRecPill, 500);
+    rvRecPill();
+    return true;
+  }
+  function rvRecStop() { if (rvRec && rvRec.rec.state !== 'inactive') rvRec.rec.stop(); }
+  async function rvRecSave() {
+    const r = rvRec; if (!r) return;
+    rvRec = null; clearInterval(r.timer); rvRecPill();
+    r.stream.getTracks().forEach(t => t.stop());
+    const type = r.rec.mimeType || (r.chunks[0] && r.chunks[0].type) || 'audio/webm';
+    const ext = /mp4|aac/.test(type) ? 'm4a' : /ogg/.test(type) ? 'ogg' : 'webm';
+    const blob = new Blob(r.chunks, { type: type.split(';')[0] });
+    if (!blob.size) { rvToast('Nothing was recorded.', true); return; }
+    let folder = (rvSettings.recFolder || '').trim().replace(/^\/+|\/+$/g, '');
+    if (!folder && rvSettings.attachmentLocation === 'current' && r.note && r.note.includes('/')) folder = dirName(r.note);
+    const name = 'Recording ' + rvFormatDate(new Date(), 'YYYYMMDDHHmmss') + '.' + ext;
+    let saved;
+    try { saved = (await rvJson('/api/attachment?path=' + encodeURIComponent((folder ? folder + '/' : '') + name), { method: 'POST', body: blob })).path; }
+    catch (e) { rvToast('Could not save the recording: ' + e.message, true); return; }
+    await rvLoadAssets();
+    const file = saved.split('/').pop();
+    if (currentFile && currentFile === r.note && ed()) { insertAtCursor('![[' + file + ']]'); rvToast('Recording saved: ' + file); }
+    else rvToast('Recording saved as ' + saved);
+    window.rvLastRecording = saved;
+  }
+  cmdCommands.push({ id: 'audio-start', label: 'Start or stop recording audio', icon: 'mic', hotkey: '', action: () => rvRec ? rvRecStop() : rvRecStart() });
+  (function addRecordButton() {
+    const actions = document.querySelector('#rv-view-header .rv-vh-actions'); if (!actions || $('rv-rec-btn')) return;
+    const b = rvIconBtn('mic', 'Record audio', () => rvRec ? rvRecStop() : rvRecStart(), 'rv-rec-btn');
+    actions.prepend(b);
+  })();
+
+  // ---------- Format converter ----------
+  async function rvFormatConverter() {
+    if (rvPluginOff('format-converter', 'Format converter')) return;
+    let rules = [];
+    try { rules = await rvJson('/api/convert/rules'); } catch (e) { rvToast(e.message, true); return; }
+    const { body, close } = rvDialog('Format converter');
+    body.innerHTML = '<p class="rv-dlg-note">Rewrites Markdown from other apps into the forms Rust Vault reads. Code and front matter are left alone, and each changed note is saved to File recovery first.</p>' +
+      '<div class="rv-fc-rules">' + rules.map(r => '<label class="rv-fc-rule"><input type="checkbox" value="' + esc(r.id) + '" checked><span>' + esc(r.label) + '<span class="rv-fc-ex">' + esc(r.example) + '</span></span></label>').join('') + '</div>' +
+      '<select class="rv-fc-scope" aria-label="Notes to convert"><option value="">Every note in the vault</option>' + (currentFile ? '<option value="' + esc(currentFile) + '">Only ' + esc(baseName(currentFile)) + '</option>' : '') + '</select>' +
+      '<div class="rv-fc-out" aria-live="polite"></div>' +
+      '<div class="rv-dlg-row"><button type="button" class="rv-dlg-btn" data-fc="close">Close</button><button type="button" class="rv-dlg-btn" data-fc="check">Check</button><button type="button" class="rv-dlg-btn primary" data-fc="apply" disabled>Convert</button></div>';
+    const out = body.querySelector('.rv-fc-out'), applyBtn = body.querySelector('[data-fc="apply"]');
+    const chosen = () => [...body.querySelectorAll('.rv-fc-rule input:checked')].map(i => i.value);
+    const qs = apply => '/api/convert?rules=' + encodeURIComponent(chosen().join(',')) + (body.querySelector('.rv-fc-scope').value ? '&path=' + encodeURIComponent(body.querySelector('.rv-fc-scope').value) : '') + (apply ? '&apply=1' : '');
+    const show = (res, done) => {
+      out.innerHTML = res.total
+        ? '<p>' + (done ? 'Converted ' : 'Found ') + res.total + ' change' + (res.total === 1 ? '' : 's') + ' in ' + res.files.length + ' note' + (res.files.length === 1 ? '' : 's') + (done ? '.' : ':') + '</p>' +
+          '<ul>' + res.files.slice(0, 200).map(f => '<li><span>' + esc(f.path) + '</span><span>' + f.changes + '</span></li>').join('') + '</ul>'
+        : '<p>Nothing to convert with these rules.</p>';
+    };
+    const check = async () => {
+      applyBtn.disabled = true;
+      if (!chosen().length) { out.innerHTML = '<p>Choose at least one rule.</p>'; return null; }
+      out.innerHTML = '<p>Checking…</p>';
+      try { if (dirty && currentFile) await saveFile(); } catch (_) {}
+      try { const res = await rvJson(qs(false), { method: 'POST' }); show(res, false); applyBtn.disabled = !res.total; return res; }
+      catch (e) { out.innerHTML = '<p>' + esc(e.message) + '</p>'; return null; }
+    };
+    body.querySelectorAll('.rv-fc-rule input, .rv-fc-scope').forEach(i => i.addEventListener('change', () => { applyBtn.disabled = true; out.innerHTML = ''; }));
+    body.querySelector('[data-fc="close"]').onclick = close;
+    body.querySelector('[data-fc="check"]').onclick = check;
+    applyBtn.onclick = async () => {
+      const res = await check(); if (!res || !res.total) return;
+      if (!(await rvConfirm('Convert ' + res.files.length + ' note' + (res.files.length === 1 ? '' : 's') + '?', res.total + ' change' + (res.total === 1 ? '' : 's') + ' will be written. Earlier versions stay in File recovery.', 'Convert'))) return;
+      try {
+        const done = await rvJson(qs(true), { method: 'POST' });
+        show(done, true); applyBtn.disabled = true;
+        if (currentFile && done.files.some(f => f.path === currentFile)) { dirty = false; await openFile(currentFile); }
+        rvToast('Converted ' + done.files.length + ' note' + (done.files.length === 1 ? '' : 's'));
+      } catch (e) { out.innerHTML = '<p>' + esc(e.message) + '</p>'; }
+    };
+  }
+  cmdCommands.push({ id: 'format-converter', label: 'Format converter: convert Markdown from other apps', icon: 'transform', hotkey: '', action: rvFormatConverter });
+
+  // ---------- "…" menu entries, settings pages ----------
+  var _rvcpVhMenu = rvVhMenu;
+  rvVhMenu = function (anchor) {
+    const r = _rvcpVhMenu.apply(this, arguments);
+    const m = $('rv-vh-menu'); if (!m) return r;
+    const add = (icon, label, fn) => { const b = h('button', 'rv-menu-item', '<span class="material-symbols-outlined">' + icon + '</span><span>' + label + '</span>'); b.type = 'button'; b.onclick = () => { m.remove(); fn(); }; return b; };
+    const items = [];
+    if (rvPluginOn('slides') && currentFile) items.push(add('slideshow', 'Start presentation', () => rvSlidesStart()));
+    if (rvPluginOn('footnotes') && currentFile) items.push(add('superscript', 'Show footnotes', () => rvRightActivate('footnotes')));
+    if (items.length) { const sep = m.querySelector('.rv-menu-sep'); if (sep) items.reverse().forEach(b => sep.after(b)); else items.forEach(b => m.appendChild(b)); }
+    return r;
+  };
+  RV_PAGES.push(
+    { id: 'unique-note', plugin: true, name: 'Unique note creator', icon: 'schedule', sections: () => [
+      sec(null, [
+        row('Name format', () => rvsFmtDesc('uniqueFormat', 'YYYYMMDDHHmm'), () => ctlText('uniqueFormat', 'YYYYMMDDHHmm', v => rvsLivePreview('uniqueFormat', v))),
+        row('New file location', 'Folder for new unique notes. Empty means the vault folder.', () => ctlText('uniqueFolder', 'Example: zettel')),
+        row('Template file', 'Name of a note in the templates folder to start each note from.', () => ctlText('uniqueTemplate', 'Example: Zettel')),
+        row('Create a unique note now', null, () => ctlButtons(['Create', () => { rvsClose(); rvNewUniqueNote(); }])),
+      ]),
+    ] },
+    { id: 'web-viewer', plugin: true, name: 'Web viewer', icon: 'language', sections: () => [
+      sec(null, [
+        row('Open external links in Web viewer', 'When off, links to websites open in your browser.', () => ctlToggle('webOpenLinks')),
+        row('Open a page', 'Opens a web page in a new tab.', () => ctlButtons(['Open…', () => { rvsClose(); const c = cmdCommands.find(x => x.id === 'web-viewer-open'); if (c) c.action(); }])),
+      ]),
+    ] },
+    { id: 'audio-recorder', plugin: true, name: 'Audio recorder', icon: 'mic', sections: () => [
+      sec(null, [
+        row('Recordings folder', 'Where recordings are saved. Empty follows “Default location for new attachments”.', () => ctlText('recFolder', 'Example: attachments/audio')),
+        row('Record', 'Uses the microphone through the browser; the browser asks before allowing it.', () => ctlButtons([rvRec ? 'Stop' : 'Start recording', () => { rvsClose(); rvRec ? rvRecStop() : rvRecStart(); }])),
+      ]),
+    ] },
+    { id: 'workspaces', plugin: true, name: 'Workspaces', icon: 'dashboard', sections: () => [
+      sec(null, [row('Saved workspaces', 'Save, load, rename and delete layouts. They are stored in .rust-vault/workspaces.json in this vault.', () => ctlButtons(['Manage…', () => { rvsClose(); rvWsManage(); }]))]),
+    ] },
+    { id: 'format-converter', plugin: true, name: 'Format converter', icon: 'transform', sections: () => [
+      sec(null, [row('Convert notes', 'Check what would change before anything is written.', () => ctlButtons(['Open…', () => { rvsClose(); rvFormatConverter(); }]))]),
+    ] },
+  );
+  Object.assign(RV_PLUGIN_PAGE, { 'unique-note': 'unique-note', 'web-viewer': 'web-viewer', 'audio-recorder': 'audio-recorder', workspaces: 'workspaces', 'format-converter': 'format-converter' });
+  window.rvCorePlugins = {
+    uniqueNote: rvNewUniqueNote, slides: rvSlidesStart, slidesState: () => ({ open: !!rvSlides.el, i: rvSlides.i, n: rvSlides.list.length }),
+    openWeb: rvOpenWeb, wsSave: rvWsSave, wsLoad: rvWsLoad, wsCapture: rvWsCapture, recStart: rvRecStart, recStop: rvRecStop,
+    recording: () => !!rvRec, converter: rvFormatConverter, jumpToLine: rvJumpToLine, previewHide: rvPPHide,
+    setting: (k, v) => rvSet(k, v),
+  };
 
   // ========== INIT ==========
   renderTabs();

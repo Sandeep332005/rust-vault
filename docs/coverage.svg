@@ -2,26 +2,26 @@
 <rect width="960" height="332" rx="16" fill="#151416"/>
 <rect x="0.5" y="0.5" width="959" height="331" rx="15.5" fill="none" stroke="#2a2729"/>
 <text x="32" y="56" fill="#f2eeee" font-size="26" font-weight="700">Obsidian core plugins covered</text>
-<text x="928" y="56" fill="#f2eeee" font-size="26" font-weight="700" text-anchor="end">22 / 30</text>
+<text x="928" y="56" fill="#f2eeee" font-size="26" font-weight="700" text-anchor="end">30 / 30</text>
 <rect x="32" y="76" width="896" height="14" rx="7" fill="#2e2a2c"/>
-<rect x="32" y="76" width="657.1" height="14" rx="7" fill="#c23446"/>
+<rect x="32" y="76" width="896.0" height="14" rx="7" fill="#c23446"/>
 <text x="32" y="132" fill="#a39b9d" font-size="16">By area · a plugin counts once Rust Vault has a working equivalent</text>
 <text x="32.0" y="176" fill="#f2eeee" font-size="17">Writing</text>
 <rect x="222.0" y="164" width="170.0" height="12" rx="6" fill="#2e2a2c"/>
-<rect x="222.0" y="164" width="94.4" height="12" rx="6" fill="#c23446"/>
-<text x="456.0" y="176" fill="#a39b9d" font-size="17" text-anchor="end">5 / 9</text>
+<rect x="222.0" y="164" width="170.0" height="12" rx="6" fill="#c23446"/>
+<text x="456.0" y="176" fill="#a39b9d" font-size="17" text-anchor="end">9 / 9</text>
 <text x="504.0" y="176" fill="#f2eeee" font-size="17">Finding notes</text>
 <rect x="694.0" y="164" width="170.0" height="12" rx="6" fill="#2e2a2c"/>
-<rect x="694.0" y="164" width="127.5" height="12" rx="6" fill="#c23446"/>
-<text x="928.0" y="176" fill="#a39b9d" font-size="17" text-anchor="end">6 / 8</text>
+<rect x="694.0" y="164" width="170.0" height="12" rx="6" fill="#c23446"/>
+<text x="928.0" y="176" fill="#a39b9d" font-size="17" text-anchor="end">8 / 8</text>
 <text x="32.0" y="220" fill="#f2eeee" font-size="17">Links and structure</text>
 <rect x="222.0" y="208" width="170.0" height="12" rx="6" fill="#2e2a2c"/>
 <rect x="222.0" y="208" width="170.0" height="12" rx="6" fill="#c23446"/>
 <text x="456.0" y="220" fill="#a39b9d" font-size="17" text-anchor="end">6 / 6</text>
 <text x="504.0" y="220" fill="#f2eeee" font-size="17">Boards and views</text>
 <rect x="694.0" y="208" width="170.0" height="12" rx="6" fill="#2e2a2c"/>
-<rect x="694.0" y="208" width="85.0" height="12" rx="6" fill="#c23446"/>
-<text x="928.0" y="220" fill="#a39b9d" font-size="17" text-anchor="end">2 / 4</text>
+<rect x="694.0" y="208" width="170.0" height="12" rx="6" fill="#c23446"/>
+<text x="928.0" y="220" fill="#a39b9d" font-size="17" text-anchor="end">4 / 4</text>
 <text x="32.0" y="264" fill="#f2eeee" font-size="17">Keeping and sharing</text>
 <rect x="222.0" y="252" width="170.0" height="12" rx="6" fill="#2e2a2c"/>
 <rect x="222.0" y="252" width="170.0" height="12" rx="6" fill="#c23446"/>

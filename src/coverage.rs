@@ -22,18 +22,18 @@ pub const LEDGER: &[LedgerEntry] = &[
     LedgerEntry { area: "Writing", plugin: "Daily notes", covered: true, note: "one click or `rust-vault daily`" },
     LedgerEntry { area: "Writing", plugin: "Note composer", covered: true, note: "merge notes, extract a heading; `merge`, `split`" },
     LedgerEntry { area: "Writing", plugin: "Word count", covered: true, note: "words and characters in the status bar" },
-    LedgerEntry { area: "Writing", plugin: "Unique note creator", covered: false, note: "not built yet" },
-    LedgerEntry { area: "Writing", plugin: "Footnotes view", covered: false, note: "inserting footnotes works; the side view is not built" },
-    LedgerEntry { area: "Writing", plugin: "Audio recorder", covered: false, note: "not built yet" },
-    LedgerEntry { area: "Writing", plugin: "Format converter", covered: false, note: "not built yet" },
+    LedgerEntry { area: "Writing", plugin: "Unique note creator", covered: true, note: "timestamp-named notes, with a folder and template in Settings" },
+    LedgerEntry { area: "Writing", plugin: "Footnotes view", covered: true, note: "side panel of every footnote; click one to jump to it" },
+    LedgerEntry { area: "Writing", plugin: "Audio recorder", covered: true, note: "records with the microphone through the browser and embeds the file" },
+    LedgerEntry { area: "Writing", plugin: "Format converter", covered: true, note: "Roam, Bear and HTML highlights, tasks and tags, and Markdown links; `rust-vault convert`" },
     LedgerEntry { area: "Finding", plugin: "Files", covered: true, note: "explorer with folders, sorting, drag and drop" },
     LedgerEntry { area: "Finding", plugin: "Search", covered: true, note: "full-text search (tantivy)" },
     LedgerEntry { area: "Finding", plugin: "Quick switcher", covered: true, note: "Go to file, ⌘O" },
     LedgerEntry { area: "Finding", plugin: "Command palette", covered: true, note: "⌘P" },
     LedgerEntry { area: "Finding", plugin: "Bookmarks", covered: true, note: "notes, searches and headings" },
     LedgerEntry { area: "Finding", plugin: "Random note", covered: true, note: "toolbar button and `rust-vault random`" },
-    LedgerEntry { area: "Finding", plugin: "Page preview", covered: false, note: "hover previews are not built yet" },
-    LedgerEntry { area: "Finding", plugin: "Web viewer", covered: false, note: "external links open in the browser" },
+    LedgerEntry { area: "Finding", plugin: "Page preview", covered: true, note: "hover a link (with ⌘ by default) to read the note" },
+    LedgerEntry { area: "Finding", plugin: "Web viewer", covered: true, note: "web pages in a tab; sites that refuse to be embedded open in the browser" },
     LedgerEntry { area: "Links", plugin: "Backlinks", covered: true, note: "side panel and `rust-vault backlinks`" },
     LedgerEntry { area: "Links", plugin: "Outgoing links", covered: true, note: "side panel and `rust-vault links`" },
     LedgerEntry { area: "Links", plugin: "Outline", covered: true, note: "side panel" },
@@ -42,8 +42,8 @@ pub const LEDGER: &[LedgerEntry] = &[
     LedgerEntry { area: "Links", plugin: "Graph view", covered: true, note: "whole vault and a graph tab in the side pane" },
     LedgerEntry { area: "Views", plugin: "Canvas", covered: true, note: "infinite board of cards and arrows" },
     LedgerEntry { area: "Views", plugin: "Bases", covered: true, note: "table, cards, list and map views" },
-    LedgerEntry { area: "Views", plugin: "Slides", covered: false, note: "not built yet" },
-    LedgerEntry { area: "Views", plugin: "Workspaces", covered: false, note: "layouts persist, but named workspaces are not built" },
+    LedgerEntry { area: "Views", plugin: "Slides", covered: true, note: "present a note split by `---`" },
+    LedgerEntry { area: "Views", plugin: "Workspaces", covered: true, note: "save and load named layouts of tabs, split pane and sidebars" },
     LedgerEntry { area: "Keeping", plugin: "File recovery", covered: true, note: "snapshots in .vault-history" },
     LedgerEntry { area: "Keeping", plugin: "Sync", covered: true, note: "git to your own GitHub repository, not a hosted service" },
     LedgerEntry { area: "Keeping", plugin: "Publish", covered: true, note: "`rust-vault publish` builds a static site; no hosting service" },
@@ -190,11 +190,11 @@ mod tests {
 
     #[test]
     fn coverage_totals_and_areas() {
-        assert_eq!(totals(), (22, 30));
-        assert_eq!(area_stats("Writing"), (5, 9));
-        assert_eq!(area_stats("Finding"), (6, 8));
+        assert_eq!(totals(), (30, 30));
+        assert_eq!(area_stats("Writing"), (9, 9));
+        assert_eq!(area_stats("Finding"), (8, 8));
         assert_eq!(area_stats("Links"), (6, 6));
-        assert_eq!(area_stats("Views"), (2, 4));
+        assert_eq!(area_stats("Views"), (4, 4));
         assert_eq!(area_stats("Keeping"), (3, 3));
     }
 
@@ -202,17 +202,17 @@ mod tests {
     fn svg_matches_checked_in_geometry() {
         let svg = render_svg();
         assert!(svg.contains("width=\"960\" height=\"332\""));
-        assert!(svg.contains("22 / 30"));
-        assert!(svg.contains("width=\"657.1\""));
-        assert!(svg.contains("width=\"94.4\""));
-        assert!(svg.contains("width=\"127.5\""));
-        assert!(svg.contains("width=\"85.0\""));
+        assert!(svg.contains("30 / 30"));
+        // Every bar is full: the overall bar and each area's.
+        assert!(svg.contains("width=\"896.0\" height=\"14\""));
+        assert_eq!(svg.matches("width=\"170.0\" height=\"12\"").count(), 2 * AREA_ORDER.len());
     }
 
     #[test]
     fn markdown_lists_all_entries() {
         let md = render_markdown();
-        assert!(md.contains("**22 of Obsidian's 30 core plugins**"));
+        assert!(md.contains("**30 of Obsidian's 30 core plugins**"));
+        assert!(!md.contains("⬜"));
         for entry in LEDGER {
             assert!(md.contains(entry.plugin), "missing {}", entry.plugin);
         }
